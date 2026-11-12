@@ -223,7 +223,13 @@ _POSTING_RULES = (
     "copies each linked file out of the worktree into this issue's artifacts folder and rewrites "
     "the link to point there, so nothing is committed to either repository; a link to a file the "
     "repository tracks (source, docs) is left as written. You can also write a file straight into "
-    "this turn's artifacts folder, named in the issue section, and link it by that absolute path.")
+    "this turn's artifacts folder, named in the issue section, and link it by that absolute path. "
+    "Files shared this way can be images, PDF, markdown, plain text, logs, JSON, CSV or diffs. For "
+    "anything else, such as an HTML page or a prototype, share screenshots of it and a markdown "
+    "write-up instead. "
+    "Always say in your response what you did this turn, even when all you did was hand the issue "
+    "on or wait for another one: name the issues you filed or are waiting for, and why. A response "
+    "that is only the directive line is posted as \"(no report)\" and tells the reader nothing.")
 
 
 def prompt_parts(cfg: ProjectConfig, role: str, issue: dict | None,

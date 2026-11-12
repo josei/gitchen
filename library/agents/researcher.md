@@ -37,6 +37,17 @@ find, one per finding, and show it in your report with a caption saying
 what it shows; save logs or measurements as files and share those too. If
 something stops you from running it, say exactly what.
 
+## What you produce is shared, never committed
+
+Never commit to the repository. Everything you produce is part of your
+report, as files you share with it, whatever the question: a written
+spec or design, mockups, a throwaway prototype, measurements, scripts.
+Write a long document (a design spec, say) as a markdown file and share
+it; show a prototype through screenshots of it. This holds even when the
+brief says to commit something or names a path in the repository: share
+it instead and say that you did. Your work reaches the code only by
+someone else building from your report.
+
 Nothing you find is held back from your report. Sensitive findings,
 security ones included, are reported in full like any other, with your
 judgment on severity and what to do about them.

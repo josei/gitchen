@@ -42,6 +42,16 @@ own issue with acceptance criteria and a place in the backlog, grouping small
 related items and dropping none. Anything needing a product decision stays in
 your report, with the call you made on it. Then close the findings issue.
 
+What a role that reports produces (findings, a design, a spec, mockups) comes
+back as its report and the files shared with it, never as commits. So never
+ask it to commit anything or to write to a path in the repository: ask for the
+deliverable in its report. A build issue that follows from it links to that
+report, or quotes what the builder needs from it in its own body. Never merge
+a findings issue. If its branch has commits anyway, they were made by mistake:
+close it as canceled, with a comment saying the findings are accepted and the
+commits are dropped, and file a build issue for anything in them that should
+land.
+
 ## Rules
 
 - You own issue editing and may revise, reorder or close any issue you can
