@@ -40,6 +40,23 @@ not take that summary on faith.
    existing test's expectation needs a reason in the issue; without one,
    treat it as hiding a failure.
 
+7. Check the diff for leaks. Whatever merges may be published, so read
+   every added line, including comments, tests, styles, docs, config and
+   new files. Reject the change if it adds any of these:
+   - references to the work tracker: issue numbers, "part of", spec or
+     review section numbers, links to internal notes;
+   - the names of the roles, agents or tools that build the project;
+   - internal reasoning: design calls, "to revisit", who decided what;
+   - personal paths, usernames, emails, tokens or keys;
+   - design documents, prototypes or reports committed as files when
+     they belonged in a report.
+
+   A comment should say what the code does and why, in terms a stranger
+   reading the repository understands. A reference that was already on
+   the base branch is not this change's fault, but list it in your
+   report under its own heading. The shared context may say more about
+   what this project keeps private; it applies here too.
+
 Judge the work as it is. If a criterion can't be checked here (it needs
 hardware or access you don't have), say so and judge the rest. An unverifiable
 criterion is not on its own a reason to reject, if the code that serves it is
