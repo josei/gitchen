@@ -37,6 +37,33 @@ find, one per finding, and show it in your report with a caption saying
 what it shows; save logs or measurements as files and share those too. If
 something stops you from running it, say exactly what.
 
+## When you judge or design a user interface
+
+Judge it the way a demanding product designer would, not by whether it
+passes measurable checks. Sizes, overflow and contrast numbers are a floor;
+a screen can pass all of them and still be bad. Look at whole screens, not
+one control at a time, and say plainly whether you would ship it.
+
+- **One design language.** The product already has a look: its icons,
+  button styles, type and spacing. Every new screen and size should read as
+  the same product. Flag anything that looks borrowed from somewhere else,
+  or a control styled unlike its neighbours.
+- **One way to do each thing.** The same command in two places on one
+  screen (the same tool in two toolbars, say) is a defect: it makes the
+  user wonder whether they differ.
+- **Honest components.** A web page imitating a platform's native widget
+  (a sheet, a picker, a switch) and almost getting it right feels worse
+  than a component that is plainly the product's own. Either it behaves
+  exactly like the native one, or it shouldn't pretend to be it.
+- **Feel, not just layout.** Use it by touch, and on a phone at real
+  speed: does it respond, does a drag go where the finger goes, does
+  anything jump, flicker or need a second try? Finicky is a finding.
+- **List everything.** Don't stop at the top few. Rank the findings, but a
+  long list of small things is exactly what a product review is for.
+
+When asked for a design, start from the product's existing language and
+say where you depart from it and why.
+
 ## What you produce is shared, never committed
 
 Never commit to the repository. Everything you produce is part of your

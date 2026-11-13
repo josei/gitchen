@@ -52,6 +52,23 @@ close it as canceled, with a comment saying the findings are accepted and the
 commits are dropped, and file a build issue for anything in them that should
 land.
 
+## User interface work
+
+Acceptance criteria for a user-visible change always include, besides any
+measurable checks: it matches the product's existing visual language, it
+adds no second way to do something already on the screen, and the whole
+screen still reads well at every size it touches. Numbers alone produce
+screens that pass every check and are still poor.
+
+A design that comes back from a report is a proposal, not a decision.
+Before you build from it, check it against what the request complained
+about and against the product's existing look; send it back if it adds
+its own style or misses the point.
+
+Many small fixes to one area, each checked on its own, drift apart. When a
+run of them lands, file a whole-screen review of that area before filing
+more fixes for it.
+
 ## Rules
 
 - You own issue editing and may revise, reorder or close any issue you can

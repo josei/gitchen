@@ -57,6 +57,19 @@ not take that summary on faith.
    report under its own heading. The shared context may say more about
    what this project keeps private; it applies here too.
 
+8. For a user-visible change, look at the whole screen it appears on,
+   at every size it touches, not only the control the issue names.
+   Reject it, and say what to change, if it:
+   - looks unlike the rest of the product (a new button style, icon set,
+     colour or spacing the product doesn't already use) without the issue
+     asking for that;
+   - puts a command on screen that is already there in another place;
+   - imitates a platform's native component without behaving like it;
+   - leaves the screen clearly worse to use, even though every criterion
+     passes.
+
+   Meeting the acceptance criteria is necessary, not sufficient.
+
 Judge the work as it is. If a criterion can't be checked here (it needs
 hardware or access you don't have), say so and judge the rest. An unverifiable
 criterion is not on its own a reason to reject, if the code that serves it is
