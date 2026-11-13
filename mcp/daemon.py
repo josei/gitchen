@@ -26,6 +26,7 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -43,11 +44,18 @@ def run_forever(project_root: Path, poll_seconds: int = 20) -> None:
         if drain_step(cfg):
             print(f"[{datetime.now().isoformat()}] drained: no turn is running, leaving", flush=True)
             return
-        schedules.tick(cfg)   # mechanical: creates issues, never spawns an agent
-        if not drain.requested(cfg.project_root):
-            jobs.start_scheduled(cfg)  # scheduled program runs: a script, no issue, no model
-        origin_sync.tick(cfg)  # mechanical: fetch/push the public repo, outside every sandbox
-        dispatch.tick(cfg)   # non-blocking: spawns its own threads and returns
+        try:
+            schedules.tick(cfg)   # mechanical: creates issues, never spawns an agent
+            if not drain.requested(cfg.project_root):
+                jobs.start_scheduled(cfg)  # scheduled program runs: a script, no issue, no model
+            origin_sync.tick(cfg)  # mechanical: fetch/push the public repo, outside every sandbox
+            dispatch.tick(cfg)   # non-blocking: spawns its own threads and returns
+        except Exception:
+            # One bad tick (an unreadable file, a git hiccup) must not stop the
+            # daemon: running turns would be orphaned and nothing would start
+            # again until someone noticed. Log it and try again next poll.
+            print(f"[{datetime.now().isoformat()}] tick failed, retrying next poll:\n"
+                  f"{traceback.format_exc()}", flush=True)
         time.sleep(poll_seconds)
 
 
