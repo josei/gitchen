@@ -50,12 +50,25 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import os
 import re
+import threading
 import time
 from pathlib import Path
 
 from . import cost, frontmatter, gitutil, merge, worktrees
 from .config import ProjectConfig
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write an issue file so a reader never sees it half-written. Readers
+    (the budget check, list_issues) don't take the issue lock, and a plain
+    `write_text` truncates first: a read in that gap found an empty file
+    and took the daemon down. Write a sibling temp file, then rename it over
+    the original, which is atomic on the same filesystem."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 HASH_LEN = 16  # hex chars; 64 bits is effectively collision-proof at this scale
 
@@ -255,7 +268,7 @@ def create_issue(cfg: ProjectConfig, title: str, body: str, labels: list[str] | 
         raw = _serialize(front, body.rstrip() + "\n\n## Comments\n")
         target = cfg.issues_dir() / folder / f"{issue_id}.md" if folder else cfg.issues_dir() / f"{issue_id}.md"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(raw)
+        _write_atomic(target, raw)
         gitutil.commit(cfg.project_root, [str(target.relative_to(cfg.project_root))], f"Issue #{issue_id}: {title}",
                         author=_git_author(identity, role_for_email))
     return {**_as_view(issue_id, raw), "folder": folder}
@@ -345,7 +358,7 @@ def update_issue(cfg: ProjectConfig, issue_id: int, hash_: str, patch: dict,
                             "at": _now(), "comments": _count_comment_lines(body)})
             front["assignment_history"] = history
         new_raw = _serialize(front, body)
-        path.write_text(new_raw)
+        _write_atomic(path, new_raw)
         gitutil.commit(cfg.project_root, [_rel(cfg, issue_id)],
                         f"Issue #{issue_id}: {', '.join(patch.keys())}",
                         author=_git_author(identity, role_for_email))
@@ -399,7 +412,7 @@ def block_on(cfg: ProjectConfig, issue_id: int, ids: list[int], identity: str,
         front, body = _parse(path.read_text())
         front["state"] = "blocked"
         front["blocked_by"] = ids
-        path.write_text(_serialize(front, body))
+        _write_atomic(path, _serialize(front, body))
         gitutil.commit(cfg.project_root, [_rel(cfg, issue_id)],
                        f"Issue #{issue_id}: blocked by {', '.join('#' + str(i) for i in ids)}",
                        author=_git_author(identity, role_for_email))
@@ -450,7 +463,7 @@ def wake_dependents(cfg: ProjectConfig) -> list[int]:
                             + (f", base retargeted to {retarget}" if retarget else ""),
                             "at": _now()})
             front["assignment_history"] = history
-            path.write_text(_serialize(front, body))
+            _write_atomic(path, _serialize(front, body))
             gitutil.commit(cfg.project_root, [_rel(cfg, issue_id)],
                            f"Issue #{issue_id}: woken", author=_git_author("daemon", "daemon"))
         woken.append(issue_id)
@@ -515,7 +528,7 @@ def _set_priorities(cfg: ProjectConfig, changes: dict[int, float], identity: str
             path = _path(cfg, issue_id)
             front, body = _parse(path.read_text())
             front["priority"] = value
-            path.write_text(_serialize(front, body))
+            _write_atomic(path, _serialize(front, body))
         paths = [_rel(cfg, issue_id) for issue_id in sorted(changes)]
         gitutil.commit(cfg.project_root, paths, f"Issue #{min(changes)}: {message}",
                        author=_git_author(identity, role_for_email))
@@ -549,7 +562,7 @@ def add_comment(cfg: ProjectConfig, issue_id: int, text: str,
         else:
             body = body.rstrip() + "\n\n## Comments\n\n" + comment_block
         new_raw = _serialize(front, body)
-        path.write_text(new_raw)
+        _write_atomic(path, new_raw)
         gitutil.commit(cfg.project_root, [_rel(cfg, issue_id)], f"Issue #{issue_id}: comment",
                         author=_git_author(identity, role_for_email))
     return {"ok": True, **_as_view(issue_id, new_raw)}
@@ -569,7 +582,7 @@ def add_event(cfg: ProjectConfig, issue_id: int, kind: str, reason: str,
                         "by": role_for_email, "reason": reason[:2000], "at": _now()})
         front["assignment_history"] = history
         new_raw = _serialize(front, body)
-        path.write_text(new_raw)
+        _write_atomic(path, new_raw)
         gitutil.commit(cfg.project_root, [_rel(cfg, issue_id)], f"Issue #{issue_id}: {kind}",
                        author=_git_author(identity, role_for_email))
     return {"ok": True, **_as_view(issue_id, new_raw)}
@@ -597,7 +610,7 @@ def push_assignee(cfg: ProjectConfig, issue_id: int, to_role: str,
         front["assignee"] = to_role
         front["assignment_history"] = history
         new_raw = _serialize(front, body)
-        path.write_text(new_raw)
+        _write_atomic(path, new_raw)
         gitutil.commit(cfg.project_root, [_rel(cfg, issue_id)],
                         f"Issue #{issue_id}: assigned to {to_role}",
                         author=_git_author(identity, role_for_email))
@@ -629,7 +642,7 @@ def return_assignee(cfg: ProjectConfig, issue_id: int, identity: str, role_for_e
         front["assignee"] = previous_role
         front["assignment_history"] = history
         new_raw = _serialize(front, body)
-        path.write_text(new_raw)
+        _write_atomic(path, new_raw)
         gitutil.commit(cfg.project_root, [_rel(cfg, issue_id)],
                         f"Issue #{issue_id}: returned to {previous_role}",
                         author=_git_author(identity, role_for_email))
