@@ -595,18 +595,40 @@ class NothingToReturnTo(Exception):
     (a privileged, deliberate act), not an implicit pop."""
 
 
+def _stack_parent(cfg: ProjectConfig, history: list[dict], to_role: str, pusher: str) -> str:
+    """Who `to_role` returns to. A role pushing records itself: that *is* the
+    stack. A privileged push — the coordinator session, a person — is not a
+    role the daemon can run, so it must not become the stack's new base when
+    the issue has already been on `to_role`: the role that put it there
+    originally is still what a `return` has to land on. Without this, a
+    reviewer that rejects work after a coordinator repair blocks the issue
+    instead of handing it back to the builder."""
+    if cfg.is_role(pusher):
+        return pusher
+    earlier = next((e for e in reversed(history)
+                    if e["type"] == "assign" and e["role"] == to_role
+                    and cfg.is_role(e.get("by")) and e["by"] != to_role), None)
+    return earlier["by"] if earlier else pusher
+
+
 def push_assignee(cfg: ProjectConfig, issue_id: int, to_role: str,
                    identity: str, role_for_email: str) -> dict:
     """`role_for_email` is the pushing role — only the current holder may
     push (dispatch.py checks this against the runtime holder before
-    calling here; this function trusts that already happened)."""
+    calling here; this function trusts that already happened). A privileged
+    push from outside the roles keeps the stack it finds (see
+    `_stack_parent`), and records who actually did it in `actor`."""
     _require_role(cfg, to_role)
     with _issue_lock(cfg, issue_id):
         path = _path(cfg, issue_id)
         raw = path.read_text()
         front, body = _parse(raw)
         history = front.get("assignment_history", [])
-        history.append({"type": "assign", "role": to_role, "by": role_for_email, "at": _now()})
+        parent = _stack_parent(cfg, history, to_role, role_for_email)
+        entry = {"type": "assign", "role": to_role, "by": parent, "at": _now()}
+        if parent != role_for_email:
+            entry["actor"] = role_for_email
+        history.append(entry)
         front["assignee"] = to_role
         front["assignment_history"] = history
         new_raw = _serialize(front, body)

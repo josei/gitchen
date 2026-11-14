@@ -149,6 +149,40 @@ def test_returning_with_no_one_above_blocks_the_issue(tmp_path):
     assert issues.comment_count(after) == 0, "the reason is an event, not a comment"
 
 
+def test_a_privileged_push_onto_a_role_keeps_the_stack_it_already_had(tmp_path):
+    """Reopening a blocked issue from the coordinator session must not make
+    that role the stack's base: the role that originally handed it the work
+    is still who a `return` lands on."""
+    cfg = make_project(tmp_path)
+    created = issues.create_issue(cfg, "title", "body", None, 0, "pm", "pm", assignee="builder")
+    issues.push_assignee(cfg, created["id"], "reviewer", "builder (task x)", "builder")
+    issues.update_issue(cfg, created["id"], issues.get_issue(cfg, created["id"])["hash"],
+                        {"state": "blocked"}, "daemon", "daemon")
+
+    issues.push_assignee(cfg, created["id"], "reviewer", "coordinator", "coordinator")
+
+    entry = issues.get_issue(cfg, created["id"])["assignment_history"][-1]
+    assert entry["by"] == "builder", "the coordinator is not a role, so it cannot be the parent"
+    assert entry["actor"] == "coordinator"
+    returned = issues.return_assignee(cfg, created["id"], "reviewer (task y)", "reviewer")
+    assert returned["assignee"] == "builder"
+    assert returned["state"] == "blocked", "a return never reopens a blocked issue by itself"
+
+
+def test_a_privileged_push_with_no_earlier_parent_has_nobody_above(tmp_path):
+    """An issue the coordinator filed and pushed has no role under it: that is
+    still the stack's base, not something a repair invents a parent for."""
+    cfg = make_project(tmp_path)
+    created = issues.create_issue(cfg, "title", "body", None, 0, "coordinator", "coordinator",
+                                  assignee="builder")
+    issues.push_assignee(cfg, created["id"], "builder", "coordinator", "coordinator")
+
+    entry = issues.get_issue(cfg, created["id"])["assignment_history"][-1]
+    assert entry["by"] == "coordinator" and "actor" not in entry
+    with pytest.raises(issues.NothingToReturnTo):
+        issues.return_assignee(cfg, created["id"], "builder", "builder")
+
+
 def test_returning_an_issue_already_off_open_leaves_its_state_alone(tmp_path):
     cfg = make_project(tmp_path)
     created = issues.create_issue(cfg, "title", "body", None, 0, "coordinator", "coordinator",

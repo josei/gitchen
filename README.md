@@ -104,6 +104,13 @@ that may not close issues can't end one by returning it, and a person decides
 whether it is worth another try. An issue already off `open` keeps its state.
 To flag something for a human, a role uses `NEXT: block`.
 
+A privileged re-assignment — the coordinator session reopening a blocked issue
+and handing it back to a role it was already on — keeps that role's existing
+parent instead of making the coordinator the stack's base, so a return still
+lands on a real role. The history entry records the parent in `by` and who
+actually did the push in `actor`; an issue with no earlier parent keeps the
+coordinator in `by`, and returning from it still blocks.
+
 The daemon never comments on an issue. Comments are what roles report. Things
 the framework did or noticed (a circuit breaker trip, a crash, a directive
 that never came, a stacked issue unblocking) go in the issue's history as
