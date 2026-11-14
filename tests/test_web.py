@@ -283,6 +283,52 @@ def test_sse_pushes_a_change_when_an_issue_changes(tmp_path):
         server.shutdown()
 
 
+def test_the_view_notices_an_issue_created_after_it_started(tmp_path):
+    """The summaries are cached until the issue files change; a change made on
+    disk must show up on the next poll, or the view would freeze."""
+    cfg = make_project(tmp_path)
+    server, base = serve(cfg)
+    try:
+        assert get_json(base + "/api/issues")[1]["issues"] == []
+        issues.create_issue(cfg, "new dish", "b", None, 0, "coordinator", "coordinator",
+                            assignee="builder")
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            rows = get_json(base + "/api/issues")[1]["issues"]
+            if rows:
+                break
+            time.sleep(0.1)
+        assert [i["title"] for i in rows] == ["new dish"]
+    finally:
+        server.shutdown()
+
+
+def test_an_sse_stream_ends_by_itself_so_orphans_cannot_pile_up(tmp_path, monkeypatch):
+    """A tab that vanished without closing its socket (a tunnel keeps it open,
+    and the pings keep succeeding) would otherwise hold a handler thread and a
+    subscriber for good. The stream has a bounded life; EventSource reconnects
+    on its own, so the page never notices."""
+    monkeypatch.setattr(web, "_SSE_MAX_SECONDS", 0.3)
+    cfg = make_project(tmp_path)
+    server, base = serve(cfg)
+    port = server.server_address[1]
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", "/events")
+        response = conn.getresponse()
+        started = time.time()
+        while response.readline():  # EOF is the server ending the stream
+            assert time.time() - started < 10
+        assert time.time() - started >= 0.25, "it must live long enough to be useful"
+        deadline = time.time() + 5
+        while server.hub._subscribers and time.time() < deadline:
+            time.sleep(0.05)
+        assert not server.hub._subscribers, "the ended stream must release its subscriber"
+        conn.close()
+    finally:
+        server.shutdown()
+
+
 def test_comment_parsing_understands_both_formats():
     body = ("description\n\n## Comments\n\n"
             "- 2026-11-05T10:00:00Z (builder): old style\nsecond line\n\n"

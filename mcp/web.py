@@ -215,8 +215,8 @@ def _role_context(cfg: ProjectConfig, role: str) -> dict:
     }
 
 
-def overview(cfg: ProjectConfig) -> dict:
-    summaries = issues.list_issues(cfg)
+def overview(cfg: ProjectConfig, summaries: list[dict] | None = None) -> dict:
+    summaries = issues.list_issues(cfg) if summaries is None else summaries
     now = time.time()
     live = _holders(cfg)
     counts = Counter(i["state"] for i in summaries)
@@ -254,6 +254,11 @@ def overview(cfg: ProjectConfig) -> dict:
 
 
 # --- SSE --------------------------------------------------------------------
+
+# How long one stream may live before the server ends it and lets the browser's
+# EventSource open a fresh one. See `_Handler._sse` for why it is bounded.
+_SSE_MAX_SECONDS = 600
+
 
 class _Hub:
     def __init__(self) -> None:
@@ -294,7 +299,7 @@ def _fingerprint(cfg: ProjectConfig) -> str:
     return hashlib.sha1("\n".join(parts).encode()).hexdigest()
 
 
-def _watch(cfg: ProjectConfig, hub: _Hub) -> None:
+def _watch(cfg: ProjectConfig, hub: _Hub, cache: dict) -> None:
     last = None
     while True:
         try:
@@ -303,6 +308,11 @@ def _watch(cfg: ProjectConfig, hub: _Hub) -> None:
             current = last
         if current != last:
             last = current
+            # Anything derived from the issue files is stale from here on; the
+            # next request parses once and every poll after it is a memory read.
+            cache["fingerprint"] = current
+            cache["issues"] = None
+            cache["overview"] = None
             hub.publish({"type": "change"})
         time.sleep(1.0)
 
@@ -322,6 +332,22 @@ class _Handler(BaseHTTPRequestHandler):
             super().handle_one_request()
         except (ConnectionResetError, BrokenPipeError):
             self.close_connection = True
+
+    def _issues(self, cfg: ProjectConfig) -> list[dict]:
+        """Every issue's summary, parsed once per change. The watcher clears
+        this the moment an issue file changes, so a page that polls costs
+        nothing when nothing moved — and with a few hundred issues, parsing
+        them on every request is what made the view look dead under load."""
+        cache = self.server.cache  # type: ignore[attr-defined]
+        if cache["issues"] is None:
+            cache["issues"] = issues.list_issues(cfg)
+        return cache["issues"]
+
+    def _overview(self, cfg: ProjectConfig) -> dict:
+        cache = self.server.cache  # type: ignore[attr-defined]
+        if cache["overview"] is None:
+            cache["overview"] = overview(cfg, self._issues(cfg))
+        return cache["overview"]
 
     def _json(self, payload: dict, status: int = 200) -> None:
         raw = json.dumps(payload).encode()
@@ -371,12 +397,16 @@ class _Handler(BaseHTTPRequestHandler):
     def _sse(self) -> None:
         hub: _Hub = self.server.hub  # type: ignore[attr-defined]
         queue = hub.subscribe()
-        self.close_connection = True  # a stream is never reused for a next request
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Connection", "keep-alive")
+        # A stream has no Content-Length: its end *is* the close. Asking for
+        # keep-alive here would be worse than useless — `send_header` resets
+        # `close_connection` to False for that value, so the handler would go
+        # back to waiting for another request on a stream it just ended.
+        self.send_header("Connection", "close")
         self.end_headers()
+        self.close_connection = True
         try:
             # Some proxies (notably a cloudflared quick tunnel) buffer a
             # streamed response until enough bytes have arrived. A padding
@@ -384,9 +414,19 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(b": " + b" " * 4096 + b"\n\n")
             self.wfile.write(b"event: hello\ndata: {}\n\n")
             self.wfile.flush()
+            deadline = time.monotonic() + _SSE_MAX_SECONDS
             while True:
+                # A client that vanished without closing its TCP connection (a
+                # tunnel keeps the socket open, and the pings keep succeeding)
+                # would otherwise hold this thread and its subscriber forever:
+                # one per tab, per reload, per reconnect. A bounded life hands
+                # it back; EventSource reconnects on its own, so the page never
+                # notices.
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
                 try:
-                    event = queue.get(timeout=15)
+                    event = queue.get(timeout=min(15.0, remaining))
                 except Empty:
                     self.wfile.write(b": ping\n\n")
                     self.wfile.flush()
@@ -408,15 +448,18 @@ class _Handler(BaseHTTPRequestHandler):
             elif route.startswith("/static/"):
                 self._static(route[len("/static/"):])
             elif route == "/api/overview":
-                self._json(overview(cfg))
+                self._json(self._overview(cfg))
             elif route == "/api/issues":
                 query = parse_qs(parsed.query)
-                state = query.get("state", [None])[0]
-                label = query.get("label", [None])[0]
-                assignee = query.get("assignee", [None])[0]
-                folder = query.get("folder", [None])[0]
-                self._json({"issues": issues.list_issues(cfg, state=state, label=label,
-                                                         assignee=assignee, folder=folder)})
+                rows = self._issues(cfg)
+                for key in ("state", "label", "assignee", "folder"):
+                    wanted = query.get(key, [None])[0]
+                    if wanted:
+                        if key == "label":
+                            rows = [i for i in rows if wanted in i["labels"]]
+                        else:
+                            rows = [i for i in rows if i.get(key) == wanted]
+                self._json({"issues": rows})
             elif route.startswith("/api/roles/"):
                 self._json(_role_context(cfg, unquote(route[len("/api/roles/"):])))
             elif route.startswith("/api/issues/"):
@@ -447,7 +490,8 @@ def make_server(project_root: str | Path, host: str = "127.0.0.1",
     server.daemon_threads = True
     server.cfg = cfg  # type: ignore[attr-defined]
     server.hub = _Hub()  # type: ignore[attr-defined]
-    threading.Thread(target=_watch, args=(cfg, server.hub), daemon=True).start()
+    server.cache = {"fingerprint": None, "issues": None, "overview": None}  # type: ignore[attr-defined]
+    threading.Thread(target=_watch, args=(cfg, server.hub, server.cache), daemon=True).start()
     return server
 
 
