@@ -258,6 +258,19 @@ function cookingMap() {
   return new Map((overview?.holders || []).map((h) => [h.issue, h.role]));
 }
 
+// A blocked issue with `blocked_by` is only waiting: it opens by itself when
+// those close. One without is stuck and needs someone to act on it.
+const isWaiting = (issue) => issue.state === "blocked" && (issue.blocked_by || []).length > 0;
+
+// Names the first few issues it waits on and counts the rest, so a long list
+// can't stretch the row; the full list is in the tooltip.
+const WAITING_SHOWN = 3;
+function waitingChip(ids) {
+  const all = ids.map((n) => `#${esc(n)}`);
+  const more = all.length > WAITING_SHOWN ? ` +${all.length - WAITING_SHOWN}` : "";
+  return `<span class="chip waiting" title="opens by itself when these close: ${all.join(" ")}">waiting on ${all.slice(0, WAITING_SHOWN).join(" ")}${more}</span>`;
+}
+
 function issueRow(issue, cooking = cookingMap()) {
   const cookRole = cooking.get(issue.id);
   // Show the scope on every row once the project has more than one folder;
@@ -269,7 +282,9 @@ function issueRow(issue, cooking = cookingMap()) {
       ? ` <span class="scope">${esc(issue.folder)}</span>` : ""} ${esc(issue.title)}</span>
     ${cookRole
       ? `<span class="chip cooking">cooking · ${esc(cookRole)}</span>`
-      : `<span class="chip ${esc(issue.state)}">${esc(issue.state)}</span>`}
+      : isWaiting(issue)
+        ? waitingChip(issue.blocked_by)
+        : `<span class="chip ${esc(issue.state)}">${esc(issue.state)}</span>`}
     ${issue.cost_usd > 0 ? `<span class="chip cost" title="what its turns cost">${money(issue.cost_usd)}</span>` : ""}
   </a>`;
 }
@@ -392,12 +407,17 @@ function renderOverview() {
     const queue = overview.queue.length
       ? overview.queue.map((i) => issueRow(i)).join("")
       : `<p class="quiet">the queue is empty. time for tea ♡</p>`;
-    const blocked = overview.blocked.length
-      ? overview.blocked.map((i) => issueRow(i)).join("")
-      : `<p class="quiet">nothing blocked ✧</p>`;
+    const stuck = overview.blocked.filter((i) => !isWaiting(i));
+    const waiting = overview.blocked.filter(isWaiting);
+    const blocked = (stuck.length
+      ? stuck.map((i) => issueRow(i)).join("")
+      : `<p class="quiet">nothing needs a hand ✧</p>`)
+      + (waiting.length
+        ? `<h3 class="subhead">waiting on other issues <span class="count">${waiting.length}</span></h3>${waiting.map((i) => issueRow(i)).join("")}`
+        : "");
     list = `<div class="grid">
       <section><div class="card"><h2><span class="ico">🍽️</span>queue <span class="count">${overview.queue.length}</span></h2>${queue}</div></section>
-      <section><div class="card"><h2><span class="ico">🧊</span>blocked <span class="count">${overview.blocked.length}</span></h2>${blocked}</div></section>
+      <section><div class="card"><h2><span class="ico">🧊</span>blocked <span class="count" title="need a hand">${stuck.length}</span></h2>${blocked}</div></section>
     </div>`;
   }
 
