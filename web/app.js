@@ -238,7 +238,12 @@ function budgetLabel() {
   const b = overview?.budget;
   if (!b) return "";
   const window = b.per ? ` · per ${b.per}` : " · until reset";
-  if (b.over) return `budget reached · $${b.spent.toFixed(2)} of $${b.limit.toFixed(2)} · run gitchen budget reset`;
+  if (b.over) {
+    const when = b.resumes_at
+      ? `room again at ${new Date(b.resumes_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+      : "until gitchen budget reset";
+    return `budget reached · $${b.spent.toFixed(2)} of $${b.limit.toFixed(2)} · ${when}`;
+  }
   return `$${b.spent.toFixed(2)} of $${b.limit.toFixed(2)}${window}`;
 }
 

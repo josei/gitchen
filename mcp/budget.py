@@ -50,10 +50,30 @@ def status(cfg: ProjectConfig, now: float | None = None) -> dict | None:
     reset_at = _reset_at(cfg.project_root)
     per = cfg.budget["per_seconds"]
     start = reset_at if per is None else max(reset_at, now - per)
-    spent = sum(t["usd"] for t in issues.all_turns(cfg) if _epoch(t["at"]) >= start)
-    return {"limit": cfg.budget["usd"], "per": cfg.budget["per"], "spent": round(spent, 6),
-            "over": spent >= cfg.budget["usd"], "window_start": start,
-            "reset_at": reset_at or None}
+    counted = sorted((_epoch(t["at"]), t["usd"]) for t in issues.all_turns(cfg)
+                     if _epoch(t["at"]) >= start)
+    spent = sum(usd for _at, usd in counted)
+    limit = cfg.budget["usd"]
+    return {"limit": limit, "per": cfg.budget["per"], "spent": round(spent, 6),
+            "over": spent >= limit, "window_start": start,
+            "reset_at": reset_at or None,
+            "resumes_at": _resumes_at(counted, spent, limit, per)}
+
+
+def _resumes_at(counted: list[tuple[float, float]], spent: float, limit: float,
+                per: float | None) -> float | None:
+    """When a full budget has room again on its own: the window is rolling, so
+    each turn's cost stops counting `per` after that turn ended, oldest first.
+    None while there is room, and for a budget with no window, which only a
+    reset reopens. A turn still running when the limit was reached adds its
+    cost when it ends, which can push this later."""
+    if spent < limit or per is None:
+        return None
+    for at, usd in counted:
+        spent -= usd
+        if spent < limit:
+            return at + per
+    return None
 
 
 def reset(root: Path, now: float | None = None) -> float:
@@ -71,5 +91,11 @@ def describe(state: dict | None) -> str:
     if state is None:
         return "no budget set (project.yml `budget:`)"
     window = f"per {state['per']}" if state["per"] else "until reset"
-    verdict = "stopped: spending has reached the limit" if state["over"] else "running"
+    if state["over"] and state.get("resumes_at"):
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(state["resumes_at"]))
+        verdict = f"stopped: spending has reached the limit; room again at {when}, or reset now"
+    elif state["over"]:
+        verdict = "stopped: spending has reached the limit until someone resets it"
+    else:
+        verdict = "running"
     return f"${state['spent']:.2f} of ${state['limit']:.2f} spent ({window}); {verdict}"

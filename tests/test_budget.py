@@ -176,3 +176,28 @@ def test_a_turn_stopped_mid_issue_resumes_with_the_same_role_after_a_reset(tmp_p
         t.join(10)
     assert issues.get_issue(cfg, a["id"])["assignee"] == "builder", \
         "the reviewer carried on and handed back to whoever pushed it"
+
+
+def test_a_full_rolling_budget_says_when_it_has_room_again(tmp_path):
+    cfg = make_project(tmp_path, {"usd": 3, "per": "5h"})
+    a = issues.create_issue(cfg, "a", "b", None, 0, "pm", "pm", assignee="builder")
+    now = time.time()
+    stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+    first, second = int(now - 4 * HOUR), int(now - 1 * HOUR)
+    spend(cfg, a["id"], 2.0, at=stamp(first))
+    spend(cfg, a["id"], 2.0, at=stamp(second))
+    state = budget.status(cfg, now=now)
+    assert state["over"] is True
+    # $4 counted; once the $2 from four hours ago ages out, $2 is under $3.
+    assert state["resumes_at"] == first + 5 * HOUR
+
+
+def test_a_budget_with_room_or_without_a_window_names_no_time(tmp_path):
+    cfg = make_project(tmp_path, {"usd": 3, "per": "5h"})
+    a = issues.create_issue(cfg, "a", "b", None, 0, "pm", "pm", assignee="builder")
+    spend(cfg, a["id"], 1.0)
+    assert budget.status(cfg)["resumes_at"] is None
+    fixed = make_project(tmp_path / "fixed", {"usd": 3})
+    b = issues.create_issue(fixed, "a", "b", None, 0, "pm", "pm", assignee="builder")
+    spend(fixed, b["id"], 5.0)
+    assert budget.status(fixed)["resumes_at"] is None
