@@ -213,6 +213,25 @@ def test_a_provider_error_after_work_is_a_failed_turn_not_a_rerun(tmp_path):
     assert "upstream failed" in result.text
 
 
+def test_a_report_that_ended_without_a_terminal_event_ran(tmp_path):
+    """omp sometimes closes the stream with `isTerminal: false` after the model
+    already wrote its whole report. That turn did the work: re-running it from
+    the start is exactly what `never_ran` must not do."""
+    body = (
+        "print(json.dumps({'type': 'agent_end', 'isTerminal': False, 'messages': ["
+        " {'role': 'assistant', 'content': [{'type': 'text', 'text': 'done\\nNEXT: reported'}],"
+        "  'usage': {'input': 500, 'output': 20, 'cacheRead': 0, 'cacheWrite': 0,"
+        "            'cost': {'total': 0.05}}}]}))\n"
+    )
+    stub = _stub_printing(tmp_path, body)
+
+    result = OmpHarness().start("go", str(tmp_path), {"binary": str(stub)})
+
+    assert result.ok is False
+    assert result.never_ran is False
+    assert "NEXT: reported" in result.text
+
+
 def test_usage_is_read_for_every_assistant_message_by_model(tmp_path):
     body = (
         "print(json.dumps({'type': 'session', 'id': 'sess-9'}))\n"

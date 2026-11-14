@@ -194,14 +194,18 @@ class OmpHarness:
                     pass
 
         session_id, text, terminal, usage, error = _parse_stream(stdout, settings.get("model"))
+        spent = _spent(usage)
         ok = returncode == 0 and terminal and error is None
         # A provider error that spent nothing (402 no balance, 401 bad key, 429
         # quota) means the model never got to work: same handling as Claude
         # Code's usage limit — dispatch pauses and the issue is left untouched,
-        # instead of the empty report consuming the issue's turn. An error after
-        # real work is a turn that ran and failed, so it is reported, not re-run
-        # blindly.
-        never_ran = not ok and (not terminal or (error is not None and not _spent(usage)))
+        # instead of the empty report consuming the issue's turn. A stream that
+        # ended without its terminal event and produced nothing is the other
+        # never-ran shape (a crash, a sandbox refusal). A turn that spent tokens
+        # or produced a report did run, even if its stream ended badly: it is
+        # reported, never blindly re-run.
+        never_ran = not ok and ((error is not None and not spent)
+                                or (not terminal and not spent and not text.strip()))
         if not ok and not text:
             text = error or stderr.strip() or stdout.strip() or f"(exit {returncode}, no output)"
         return TurnResult(session_id=session_id or (resume_id or ""), text=text, ok=ok,
