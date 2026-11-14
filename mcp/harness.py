@@ -15,6 +15,11 @@ from typing import Protocol
 @dataclass
 class TurnResult:
     session_id: str
+    # The turn's report: the first final answer the session gave. A session
+    # can answer again if something wakes it after that (a background job
+    # ending, a timer); those replies are not the report. A harness that can
+    # see the answer as it happens ends the session there (`answered` in
+    # harnesses/process.run), so nothing is left running to wake it.
     text: str
     raw: dict
     ok: bool

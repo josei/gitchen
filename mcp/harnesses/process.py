@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 # Process groups of the turns this process is running. A turn's processes are
 # in their own sessions, so they don't die with the daemon that started them:
@@ -134,10 +135,17 @@ def reap_turn(pgid: int, cwd: str) -> None:
 
 
 def run(args: list[str], cwd: str, env: dict | None = None,
-        stdin_text: str | None = None) -> tuple[int, str, str]:
+        stdin_text: str | None = None,
+        answered: Callable[[str], bool] | None = None) -> tuple[int, str, str]:
     """Runs `args` in `cwd` to completion. Returns (returncode, stdout,
     stderr). `env`, when given, is the whole environment the process gets.
-    `stdin_text` is what it reads from stdin; with none, stdin is empty."""
+    `stdin_text` is what it reads from stdin; with none, stdin is empty.
+
+    `answered`, when given, is checked against the output so far while the
+    process runs. Once it says the turn has given its answer, the turn is
+    over: its process group is ended, so a session that would wake up later
+    (a background job finishing, a timer) can't answer again and replace
+    the report. The returncode is then whatever the ended process gives."""
     # Temp files, not pipes: a server the agent left running would keep an
     # inherited pipe open and block the read forever, hanging the whole pool
     # slot. The turn's own exit is what we wait for; output is read after.
@@ -152,7 +160,17 @@ def run(args: list[str], cwd: str, env: dict | None = None,
         with _LIVE_LOCK:
             _LIVE_GROUPS.add(proc.pid)
         try:
-            proc.wait()
+            if answered is None:
+                proc.wait()
+            else:
+                while proc.poll() is None:
+                    try:
+                        proc.wait(timeout=0.5)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    size = os.fstat(out_f.fileno()).st_size
+                    if size and answered(os.pread(out_f.fileno(), size, 0).decode("utf-8", "replace")):
+                        break
         finally:
             reap_turn(proc.pid, cwd)
             with _LIVE_LOCK:

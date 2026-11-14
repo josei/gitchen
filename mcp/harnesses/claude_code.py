@@ -1,6 +1,6 @@
 """Harness adapter for the Claude Code CLI.
 
-Each turn is one blocking `claude -p ... --output-format json` subprocess
+Each turn is one blocking `claude -p ... --output-format stream-json` subprocess
 call. A turn's completion *is* the process exit, so "wait" needs no polling.
 `settings` (from the project's project.yml, see config.py's
 `settings_for_role`) may set `binary`, `model`, `effort`, `permission_mode`,
@@ -155,16 +155,40 @@ def _usage(payload: dict, model: str | None) -> list[dict]:
                    cache_write=usage.get("cache_creation_input_tokens", 0))]
 
 
+def _first_result(stream: str) -> dict | None:
+    """The first complete `result` event in a stream-json transcript. A
+    session answers once per wake-up: a background job or timer that ends
+    after the answer wakes it, and it answers again. The turn's report is
+    the first answer, given when its work was done; anything after is a
+    reply to a wake-up, not a report."""
+    for line in stream.splitlines(keepends=True):
+        if not line.endswith("\n") or '"result"' not in line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            return event
+    return None
+
+
 def _run(args: list[str], cwd: str, model: str | None = None, env: dict | None = None) -> TurnResult:
-    returncode, stdout, stderr = run_process(args, cwd, env)
-    payload = {}
-    if stdout:
+    returncode, stdout, stderr = run_process(args, cwd, env,
+                                             answered=lambda out: _first_result(out) is not None)
+    payload = _first_result(stdout + "\n") or {}
+    if not payload and stdout:
+        # A single JSON object, as `--output-format json` prints it.
         try:
             payload = json.loads(stdout)
         except json.JSONDecodeError:
             payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+    elif payload:
+        # The session was ended right after answering, so its exit code is
+        # the signal's, not a failure.
+        returncode = 0
 
     session_id = payload.get("session_id", "")
     if returncode != 0 or not payload:
@@ -187,14 +211,6 @@ def _run(args: list[str], cwd: str, model: str | None = None, env: dict | None =
                       usage=_usage(payload, model), usage_cumulative=True)
 
 
-# Tools that wake a headless session back up after it has answered: a
-# monitor or a scheduled wake-up fires once its background work ends, the
-# model replies to that ("the monitor expired, nothing new"), and that
-# reply, not the real report, becomes the turn's result. A turn runs its
-# commands in the foreground and answers once, so these have no use here.
-_NO_WAKE_UPS = ("Monitor", "ScheduleWakeup", "CronCreate", "CronDelete", "RemoteTrigger")
-
-
 def _run_with_mcp_cleanup(args: list[str], cwd: str, settings: dict) -> TurnResult:
     mcp_args, mcp_tmp_path = _mcp_config_args(settings)
     settings_args, settings_tmp_path = _claude_sandbox_override_args(settings)
@@ -205,9 +221,7 @@ def _run_with_mcp_cleanup(args: list[str], cwd: str, settings: dict) -> TurnResu
         # into that list by a less careful parser. The nono prefix goes in
         # front of everything, including the binary itself — it's a
         # separate process wrapping this whole invocation, not a flag to it.
-        no_wake_ups = ["--disallowedTools", *_NO_WAKE_UPS]
-        full_args = (sandbox_prefix(settings, cwd, api_hosts=(_ANTHROPIC_API_HOST,)) + args + no_wake_ups
-                     + mcp_args + settings_args + _allowed_tools_args(settings))
+        full_args = sandbox_prefix(settings, cwd, api_hosts=(_ANTHROPIC_API_HOST,)) + args + mcp_args + settings_args + _allowed_tools_args(settings)
         return _run(full_args, cwd, settings.get("model"), settings.get("env"))
     finally:
         for tmp_path in (mcp_tmp_path, settings_tmp_path):
@@ -225,7 +239,7 @@ class ClaudeCodeHarness:
         args = [
             binary, "-p", prompt,
             "--session-id", session_id,
-            "--output-format", "json",
+            "--output-format", "stream-json", "--verbose",
             "--permission-mode", settings.get("permission_mode", "default"),
         ]
         if settings.get("model"):
@@ -242,7 +256,7 @@ class ClaudeCodeHarness:
         args = [
             binary, "-p", prompt,
             "--resume", session_id,
-            "--output-format", "json",
+            "--output-format", "stream-json", "--verbose",
         ]
         if settings.get("model"):
             args += ["--model", settings["model"]]

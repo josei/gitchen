@@ -6,6 +6,7 @@ import os
 import stat
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -296,24 +297,30 @@ def test_start_omits_allowed_tools_flag_when_no_mcp_settings(tmp_path):
     assert json.loads(result.text) is False
 
 
-def test_every_turn_blocks_tools_that_wake_the_session_after_it_answers(tmp_path):
-    """A monitor that fires after the report made the model answer again, and
-    that reply replaced the report as the turn's result."""
+def test_the_report_is_the_first_answer_and_the_session_ends_there(tmp_path):
+    """A background job that ended after the answer woke the session, it
+    answered again ("the monitor expired, nothing new"), and that reply
+    replaced the report. The first answer is the report, and the session is
+    ended right after it, so it can't wake up at all."""
     stub = make_stub(tmp_path, textwrap.dedent("""\
+        import time
         sid = argv[argv.index("--session-id") + 1] if "--session-id" in argv else "s"
-        rest = argv[argv.index("--disallowedTools") + 1:]
-        blocked = []
-        for a in rest:
-            if a.startswith("--"):
-                break
-            blocked.append(a)
-        print(json.dumps({"session_id": sid, "result": json.dumps(blocked), "is_error": False}))
+        def emit(text):
+            print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                              "session_id": sid, "result": text,
+                              "usage": {"output_tokens": 5}}), flush=True)
+        print(json.dumps({"type": "system", "subtype": "init", "session_id": sid}), flush=True)
+        emit("the real report")
+        time.sleep(30)
+        emit("stale monitor expiry, nothing new")
     """))
     h = ClaudeCodeHarness()
+    began = time.monotonic()
     for result in (h.start("build this", str(tmp_path), {"binary": str(stub)}),
                    h.resume("s", "go on", str(tmp_path), {"binary": str(stub)})):
-        blocked = json.loads(result.text)
-        assert "Monitor" in blocked and "ScheduleWakeup" in blocked
+        assert result.ok
+        assert result.text == "the real report"
+    assert time.monotonic() - began < 20, "the session was ended at its first answer, not left to wake up"
 
 
 def make_nono_stub(tmp_path: Path) -> Path:
