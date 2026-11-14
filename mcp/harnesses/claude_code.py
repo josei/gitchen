@@ -187,6 +187,14 @@ def _run(args: list[str], cwd: str, model: str | None = None, env: dict | None =
                       usage=_usage(payload, model), usage_cumulative=True)
 
 
+# Tools that wake a headless session back up after it has answered: a
+# monitor or a scheduled wake-up fires once its background work ends, the
+# model replies to that ("the monitor expired, nothing new"), and that
+# reply, not the real report, becomes the turn's result. A turn runs its
+# commands in the foreground and answers once, so these have no use here.
+_NO_WAKE_UPS = ("Monitor", "ScheduleWakeup", "CronCreate", "CronDelete", "RemoteTrigger")
+
+
 def _run_with_mcp_cleanup(args: list[str], cwd: str, settings: dict) -> TurnResult:
     mcp_args, mcp_tmp_path = _mcp_config_args(settings)
     settings_args, settings_tmp_path = _claude_sandbox_override_args(settings)
@@ -197,7 +205,9 @@ def _run_with_mcp_cleanup(args: list[str], cwd: str, settings: dict) -> TurnResu
         # into that list by a less careful parser. The nono prefix goes in
         # front of everything, including the binary itself — it's a
         # separate process wrapping this whole invocation, not a flag to it.
-        full_args = sandbox_prefix(settings, cwd, api_hosts=(_ANTHROPIC_API_HOST,)) + args + mcp_args + settings_args + _allowed_tools_args(settings)
+        no_wake_ups = ["--disallowedTools", *_NO_WAKE_UPS]
+        full_args = (sandbox_prefix(settings, cwd, api_hosts=(_ANTHROPIC_API_HOST,)) + args + no_wake_ups
+                     + mcp_args + settings_args + _allowed_tools_args(settings))
         return _run(full_args, cwd, settings.get("model"), settings.get("env"))
     finally:
         for tmp_path in (mcp_tmp_path, settings_tmp_path):

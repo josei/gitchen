@@ -296,6 +296,26 @@ def test_start_omits_allowed_tools_flag_when_no_mcp_settings(tmp_path):
     assert json.loads(result.text) is False
 
 
+def test_every_turn_blocks_tools_that_wake_the_session_after_it_answers(tmp_path):
+    """A monitor that fires after the report made the model answer again, and
+    that reply replaced the report as the turn's result."""
+    stub = make_stub(tmp_path, textwrap.dedent("""\
+        sid = argv[argv.index("--session-id") + 1] if "--session-id" in argv else "s"
+        rest = argv[argv.index("--disallowedTools") + 1:]
+        blocked = []
+        for a in rest:
+            if a.startswith("--"):
+                break
+            blocked.append(a)
+        print(json.dumps({"session_id": sid, "result": json.dumps(blocked), "is_error": False}))
+    """))
+    h = ClaudeCodeHarness()
+    for result in (h.start("build this", str(tmp_path), {"binary": str(stub)}),
+                   h.resume("s", "go on", str(tmp_path), {"binary": str(stub)})):
+        blocked = json.loads(result.text)
+        assert "Monitor" in blocked and "ScheduleWakeup" in blocked
+
+
 def make_nono_stub(tmp_path: Path) -> Path:
     """A passthrough `nono` that asserts it was invoked as `run --profile
     <p> ... -- <real command>` (checking `run`/`--profile`/the trailing
