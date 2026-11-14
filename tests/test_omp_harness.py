@@ -168,6 +168,51 @@ def test_a_terminal_false_end_never_ran(tmp_path):
     assert result.ok is False and result.never_ran is True
 
 
+def test_a_provider_error_that_spent_nothing_never_ran(tmp_path):
+    """A 402 "no balance" or a 401 bad key closes the stream with
+    `isTerminal: true` and an empty assistant message, so the exit code and
+    the terminal flag both say the turn ran. It did not: the model was never
+    reached, and the issue must stay exactly as it was."""
+    body = (
+        "print(json.dumps({'type': 'session', 'id': 'sess-1'}))\n"
+        "print(json.dumps({'type': 'agent_end', 'isTerminal': True, 'messages': ["
+        " {'role': 'user', 'content': []},"
+        " {'role': 'assistant', 'content': [], 'stopReason': 'error', 'errorStatus': 402,"
+        "  'errorMessage': '402 You need positive balance to do inference.',"
+        "  'usage': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0,"
+        "            'cost': {'total': 0}}}]}))\n"
+    )
+    stub = _stub_printing(tmp_path, body)
+
+    result = OmpHarness().start("go", str(tmp_path), {"binary": str(stub)})
+
+    assert result.ok is False
+    assert result.never_ran is True
+    assert "positive balance" in result.text
+
+
+def test_a_provider_error_after_work_is_a_failed_turn_not_a_rerun(tmp_path):
+    """An error mid-turn may have left files behind, so it is reported, not
+    retried as if nothing had happened."""
+    body = (
+        "print(json.dumps({'type': 'agent_end', 'isTerminal': True, 'messages': ["
+        " {'role': 'assistant', 'content': [{'type': 'text', 'text': 'edited a file'}],"
+        "  'usage': {'input': 900, 'output': 40, 'cacheRead': 0, 'cacheWrite': 0,"
+        "            'cost': {'total': 0.1}}},"
+        " {'role': 'assistant', 'content': [], 'stopReason': 'error', 'errorStatus': 500,"
+        "  'errorMessage': '500 upstream failed',"
+        "  'usage': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0,"
+        "            'cost': {'total': 0}}}]}))\n"
+    )
+    stub = _stub_printing(tmp_path, body)
+
+    result = OmpHarness().start("go", str(tmp_path), {"binary": str(stub)})
+
+    assert result.ok is False
+    assert result.never_ran is False
+    assert "upstream failed" in result.text
+
+
 def test_usage_is_read_for_every_assistant_message_by_model(tmp_path):
     body = (
         "print(json.dumps({'type': 'session', 'id': 'sess-9'}))\n"

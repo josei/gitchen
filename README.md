@@ -154,11 +154,12 @@ the model's judgment) is handled separately from all of the above: it blocks
 the issue with the exception as the reason, keeps the assignee so reopening
 retries the same role, and never retries invisibly.
 
-A turn that never ran (a usage limit, an outage, a CLI that won't start) is
-different again. It says nothing about the work, so the issue is left exactly
-as it was, and dispatch pauses with a wait that doubles up to half an hour. A
-turn that completes clears the pause. A turn that spent tokens and then failed
-is not re-run blindly, since it may have changed files.
+A turn that never ran (a usage limit, a provider billing or auth error, an
+outage, a CLI that won't start) is different again. It says nothing about the
+work, so the issue is left exactly as it was, and dispatch pauses with a wait
+that doubles up to half an hour. A turn that completes clears the pause. A
+turn that spent tokens and then failed is not re-run blindly, since it may
+have changed files.
 
 The only other thing that creates an `open` issue without a role's own
 judgment is `schedules.tick()` — the sole remaining use for cron. A

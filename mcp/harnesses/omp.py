@@ -8,6 +8,13 @@ blocks are the turn's answer. A run that dies before `agent_end` (bad flag,
 unknown model, a crash) prints plain text to stderr and exits 0, so the
 absence of `agent_end` is the failure signal, not the exit code.
 
+A provider error is the other failure shape: omp closes with `agent_end`
+and `isTerminal: true`, but the last assistant message has
+`stopReason: "error"` and no content. With no tokens spent that is an
+account-level failure (no balance, a bad key, a quota) — the turn never
+ran, and dispatch must pause and leave the issue untouched rather than
+treat the empty report as the turn's answer.
+
 Usage is per call, not cumulative: checked against omp 2026-11-09 by resuming a
 session. The second `agent_end` holds only that call's messages, and each call's
 cost is its own, so the turn sums the calls (`cost.merge_usage`).
@@ -101,9 +108,36 @@ def _usage(messages: list[dict], model: str | None) -> list[dict]:
     return list(totals.values())
 
 
-def _parse_stream(stdout: str, model: str | None = None) -> tuple[str, str, bool, list[dict]]:
-    """(session id, final text, terminal, usage) from omp's --mode json stream."""
-    session_id, text, terminal, usage = "", "", False, []
+def _provider_error(messages: list[dict]) -> str | None:
+    """The provider's own message when the turn ended on an API error, else
+    None. omp reports it as the last assistant message's `stopReason: "error"`
+    with an empty content list, and still exits 0 with `isTerminal: true` — so
+    without reading this, a 402 "no balance" looks exactly like a turn that ran
+    and said nothing."""
+    for message in reversed(messages):
+        if message.get("role") != "assistant":
+            continue
+        if message.get("stopReason") == "error" or message.get("errorMessage"):
+            text = (message.get("errorMessage") or "").strip()
+            status = message.get("errorStatus")
+            if text:
+                return text
+            return f"provider error (status {status})" if status else "provider error"
+        return None
+    return None
+
+
+def _spent(usage: list[dict]) -> bool:
+    """Did this turn spend any tokens at all? An account-level error (no
+    balance, a bad key, a quota) spends none; an error after real work does."""
+    return any(item[key] for item in usage
+               for key in ("input", "output", "cache_read", "cache_write"))
+
+
+def _parse_stream(stdout: str, model: str | None = None) -> tuple[str, str, bool, list[dict], str | None]:
+    """(session id, final text, terminal, usage, provider error) from omp's
+    --mode json stream."""
+    session_id, text, terminal, usage, error = "", "", False, [], None
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -116,7 +150,8 @@ def _parse_stream(stdout: str, model: str | None = None) -> tuple[str, str, bool
             messages = event.get("messages") or []
             text = _last_assistant_text(messages)
             usage = _usage(messages, model)
-    return session_id, text, terminal, usage
+            error = _provider_error(messages)
+    return session_id, text, terminal, usage, error
 
 
 @register("omp")
@@ -158,13 +193,20 @@ class OmpHarness:
                 except OSError:
                     pass
 
-        session_id, text, terminal, usage = _parse_stream(stdout, settings.get("model"))
-        ok = returncode == 0 and terminal
+        session_id, text, terminal, usage, error = _parse_stream(stdout, settings.get("model"))
+        ok = returncode == 0 and terminal and error is None
+        # A provider error that spent nothing (402 no balance, 401 bad key, 429
+        # quota) means the model never got to work: same handling as Claude
+        # Code's usage limit — dispatch pauses and the issue is left untouched,
+        # instead of the empty report consuming the issue's turn. An error after
+        # real work is a turn that ran and failed, so it is reported, not re-run
+        # blindly.
+        never_ran = not ok and (not terminal or (error is not None and not _spent(usage)))
         if not ok and not text:
-            text = stderr.strip() or stdout.strip() or f"(exit {returncode}, no output)"
+            text = error or stderr.strip() or stdout.strip() or f"(exit {returncode}, no output)"
         return TurnResult(session_id=session_id or (resume_id or ""), text=text, ok=ok,
                            raw={"returncode": returncode, "stdout": stdout, "stderr": stderr},
-                           never_ran=not ok and not terminal, usage=usage)
+                           never_ran=never_ran, usage=usage)
 
     def interrupt(self, session_id: str) -> None:
         # Turns are strictly sequential and block on the subprocess; the
