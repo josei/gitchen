@@ -40,7 +40,16 @@ to report. If the parent has work left once they finish, wait for them;
 otherwise close it. When findings come back, turn each buildable one into its
 own issue with acceptance criteria and a place in the backlog, grouping small
 related items and dropping none. Anything needing a product decision stays in
-your report, with the call you made on it. Then close the findings issue.
+your report, with the call you made on it.
+
+Don't close the findings issue yet: have it wait for the items you filed
+from it (`blocked_by`), so it opens by itself when they are all done. When
+it opens again, hand it back to the role that did the audit to re-check
+the same area on the result: whether each finding is really fixed, and
+how the whole now reads, since fixes made one at a time drift apart. File
+what that re-check finds the same way, then close the issue: one re-check
+per audit, and anything later is the next audit's to find. If nothing
+buildable came out of an audit, close it straight away.
 
 What a role that reports produces (findings, a design, a spec, mockups) comes
 back as its report and the files shared with it, never as commits. So never
