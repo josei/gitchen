@@ -19,14 +19,18 @@ frontend builds one little worker per role it is told about.
 from __future__ import annotations
 
 import atexit
+import errno
+import fcntl
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import zlib
 from collections import Counter
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,6 +47,9 @@ _COMMENT_HEAD = re.compile(r"^### (\d{4}-\d{2}-\d{2}T\S+) — (.+)$")
 _COMMENT_BULLET = re.compile(r"^- (\d{4}-\d{2}-\d{2}T\S+) \((.+)\): ?(.*)$")
 _TUNNEL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 _TUNNEL_URL: str | None = None
+_PORT_BASE = 8787
+_PORT_SPAN = 100   # first choice for a new instance: 8787..8886, from its path
+_PORT_TRIES = 20   # how far past a busy port to look
 
 
 # --- reading the kitchen ---------------------------------------------------
@@ -484,7 +491,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def make_server(project_root: str | Path, host: str = "127.0.0.1",
-                port: int = 8787) -> ThreadingHTTPServer:
+                port: int = _PORT_BASE) -> ThreadingHTTPServer:
     cfg = ProjectConfig.load(project_root)
     server = ThreadingHTTPServer((host, port), _Handler)
     server.daemon_threads = True
@@ -536,16 +543,103 @@ def _start_tunnel(host: str, port: int, project_root: Path) -> subprocess.Popen 
     return proc
 
 
-def serve(project_root: str | Path, host: str = "127.0.0.1", port: int = 8787,
+# --- one view per instance, on a port it keeps ---------------------------
+#
+# Several instances on one machine each run their own view. A fixed default
+# port made the second one fail, and finding any free port would let two views
+# of the *same* instance run side by side. So the two are separate: a lock on
+# the instance's own state folder says whether its view is already running,
+# and the port is remembered there, so a bookmark survives a restart.
+
+class AlreadyServing(Exception):
+    """Another `gitchen web` holds this instance's lock."""
+
+    def __init__(self, state: dict):
+        self.state = state
+        host, port = state.get("host"), state.get("port")
+        where = f"http://{host}:{port}" if host and port else "(still starting)"
+        pid = f" (pid {state['pid']})" if state.get("pid") else ""
+        super().__init__(f"gitchen web: already serving at {where}{pid}")
+
+
+def _state_path(project_root: Path) -> Path:
+    return Path(project_root) / ".agents-daemon" / "web.json"
+
+
+def read_state(project_root: str | Path) -> dict:
+    """The last view's {pid, host, port}; it outlives the view on purpose, so
+    the next one takes the same port."""
+    try:
+        data = json.loads(_state_path(Path(project_root)).read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_state(project_root: Path, state: dict) -> None:
+    target = _state_path(project_root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(json.dumps(state) + "\n")
+    tmp.replace(target)
+
+
+def acquire_lock(project_root: str | Path):
+    """Hold this instance's view lock for as long as the returned file stays
+    open. The kernel drops it when the process ends, however it ends, so there
+    is no stale pidfile to trust and two simultaneous starts cannot both win."""
+    directory = Path(project_root) / ".agents-daemon"
+    directory.mkdir(parents=True, exist_ok=True)
+    handle = open(directory / "web.lock", "a")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise AlreadyServing(read_state(project_root)) from None
+    return handle
+
+
+def preferred_port(project_root: str | Path) -> int:
+    """The port this instance used last, else one derived from its path, so
+    different instances rarely start on the same number."""
+    saved = read_state(project_root).get("port")
+    if isinstance(saved, int) and saved > 0:
+        return saved
+    key = str(Path(project_root).resolve()).encode()
+    return _PORT_BASE + zlib.crc32(key) % _PORT_SPAN
+
+
+def open_server(project_root: str | Path, host: str = "127.0.0.1",
+                port: int | None = None) -> ThreadingHTTPServer:
+    """Bind the view. A port asked for explicitly is taken or fails; otherwise
+    start at `preferred_port` and walk past ports something else holds."""
+    if port is not None:
+        return make_server(project_root, host, port)
+    first = preferred_port(project_root)
+    for candidate in range(first, first + _PORT_TRIES):
+        try:
+            return make_server(project_root, host, candidate)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+    raise OSError(errno.EADDRINUSE,
+                  f"ports {first}-{first + _PORT_TRIES - 1} are all in use; pass --port")
+
+
+def serve(project_root: str | Path, host: str = "127.0.0.1", port: int | None = None,
           tunnel: bool = False) -> None:
-    server = make_server(project_root, host, port)
+    root = Path(project_root).resolve()
+    lock = acquire_lock(root)  # raises AlreadyServing; held until this process exits
+    server = open_server(root, host, port)
     actual_port = server.server_address[1]
+    _write_state(root, {"pid": os.getpid(), "host": host, "port": actual_port})
     print(f"gitchen web: http://{host}:{actual_port}", flush=True)
     if tunnel:
-        _start_tunnel(host, actual_port, Path(project_root))
+        _start_tunnel(host, actual_port, root)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        lock.close()

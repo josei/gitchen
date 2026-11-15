@@ -207,3 +207,16 @@ still `open` or `blocked`.
 outlast its period. Filing another round on top of it would run two plans at
 once and spend twice. The next match after it closes files the next round.
 
+### One web view per instance, on a port it keeps
+
+**Decision.** `gitchen web` takes a lock in the instance's `.agents-daemon/`
+and refuses to start beside a view that holds it. Its port is remembered in
+`.agents-daemon/web.json`. The first port is picked from the instance's path,
+moving past busy ones. The port is never set in `project.yml`.
+
+**Why.** Several instances run on one machine, so a fixed default port made
+the second view fail. Only taking any free port would let two views of the same
+instance run unnoticed. Whether a port is free depends on the machine, not the
+project, so it belongs in local state. The lock is an `flock`, not a pid check:
+the kernel releases it however the process dies, and two starts at once can't
+both win.

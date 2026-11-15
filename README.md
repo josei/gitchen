@@ -304,8 +304,17 @@ whenever you like:
 
 ```
 gitchen web --project-root ~/Code/my-project-agents
-# http://127.0.0.1:8787
+# gitchen web: http://127.0.0.1:8819
 ```
+
+Each instance keeps its own port, so several views run side by side. The
+first time, the port is picked from the instance's path (8787–8886), moving
+past any port already in use, and saved in `.agents-daemon/web.json`. Every
+later start reuses it, so a bookmark keeps working. `--port N` asks for
+exactly that port and fails if it is busy. One view per instance: a second
+`gitchen web` on the same instance sees the first one's lock
+(`.agents-daemon/web.lock`, released by the kernel however the view exits),
+prints where it is serving and leaves.
 
 It reads the same files the daemon writes (`issues/`, `.agents-daemon/`)
 and serves an overview — the kitchen scene (the cooks on the line, the

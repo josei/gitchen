@@ -429,3 +429,96 @@ def test_an_issue_shows_what_it_cost_and_what_the_kitchen_noted(tmp_path):
         assert "the report" in [c["text"] for c in detail["comments"]][0]
     finally:
         server.shutdown()
+
+
+# --- one view per instance, on a port it keeps ---
+
+def test_a_second_view_of_the_same_instance_is_refused_and_names_the_first(tmp_path):
+    cfg = make_project(tmp_path)
+    first = web.acquire_lock(cfg.project_root)
+    try:
+        web._write_state(cfg.project_root, {"pid": 4242, "host": "127.0.0.1", "port": 8811})
+        try:
+            web.acquire_lock(cfg.project_root)
+            raise AssertionError("a second lock on the same instance was granted")
+        except web.AlreadyServing as exc:
+            assert "http://127.0.0.1:8811" in str(exc) and "4242" in str(exc)
+    finally:
+        first.close()
+    web.acquire_lock(cfg.project_root).close()  # released with its holder
+
+
+def test_views_of_different_instances_do_not_block_each_other(tmp_path):
+    a = make_project(tmp_path / "a")
+    b = make_project(tmp_path / "b")
+    la, lb = web.acquire_lock(a.project_root), web.acquire_lock(b.project_root)
+    la.close()
+    lb.close()
+
+
+def test_the_lock_goes_with_a_killed_view_so_nothing_stale_is_left(tmp_path):
+    cfg = make_project(tmp_path)
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import sys, time; sys.path.insert(0, sys.argv[1]); from mcp import web; "
+         "held = web.acquire_lock(sys.argv[2]); print('locked', flush=True); time.sleep(60)",
+         str(Path(__file__).resolve().parent.parent), str(cfg.project_root)],
+        stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+        try:
+            web.acquire_lock(cfg.project_root).close()
+            raise AssertionError("lock granted while another process holds it")
+        except web.AlreadyServing:
+            pass
+    finally:
+        holder.kill()
+        holder.wait()
+    web.acquire_lock(cfg.project_root).close()
+
+
+def test_a_new_instance_starts_on_a_port_derived_from_its_path(tmp_path):
+    cfg = make_project(tmp_path)
+    port = web.preferred_port(cfg.project_root)
+    assert 8787 <= port < 8787 + 100
+    assert web.preferred_port(cfg.project_root) == port
+
+
+def test_the_view_takes_the_port_it_used_last(tmp_path):
+    cfg = make_project(tmp_path)
+    web._write_state(cfg.project_root, {"pid": 1, "host": "127.0.0.1", "port": 9123})
+    assert web.preferred_port(cfg.project_root) == 9123
+
+
+def test_a_busy_port_moves_the_view_to_the_next_free_one(tmp_path):
+    import socket
+    cfg = make_project(tmp_path)
+    squatter = socket.socket()
+    squatter.bind(("127.0.0.1", 0))
+    squatter.listen(1)
+    busy = squatter.getsockname()[1]
+    web._write_state(cfg.project_root, {"port": busy})
+    try:
+        server = web.open_server(cfg.project_root, "127.0.0.1")
+        try:
+            assert server.server_address[1] > busy
+        finally:
+            server.server_close()
+    finally:
+        squatter.close()
+
+
+def test_a_port_asked_for_explicitly_is_taken_or_fails(tmp_path):
+    import errno
+    import socket
+    cfg = make_project(tmp_path)
+    squatter = socket.socket()
+    squatter.bind(("127.0.0.1", 0))
+    squatter.listen(1)
+    try:
+        web.open_server(cfg.project_root, "127.0.0.1", squatter.getsockname()[1])
+        raise AssertionError("bound a port something else holds")
+    except OSError as exc:
+        assert exc.errno == errno.EADDRINUSE
+    finally:
+        squatter.close()
