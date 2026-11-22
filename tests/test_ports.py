@@ -58,7 +58,7 @@ def test_an_omp_turn_is_started_with_its_port(tmp_path):
 def test_the_workspace_prompt_tells_a_turn_its_ports(tmp_path):
     from tests.test_dispatch import make_project
     cfg = make_project(tmp_path)
-    issue = {"id": 7, "title": "t", "base_branch": "main", "lines": [{"text": "body"}],
+    issue = {"id": 7, "title": "t", "base_branch": "main", "body": "body",
              "assignment_history": []}
     prompt = dispatch._build_prompt(cfg, "builder", issue, {"dir": str(tmp_path), "url": "/s"})
     assert "PORT" in prompt and "nine ports" in prompt

@@ -125,7 +125,7 @@ def _attach_turns(comments: list[dict], turns: list[dict]) -> None:
 
 def _issue_view(cfg: ProjectConfig, issue_id: int) -> dict:
     issue = issues.get_issue(cfg, issue_id)
-    body = "\n".join(line["text"] for line in issue["lines"])
+    body = issue["body"]
     marker = body.find("\n## Comments")
     description = body[:marker].strip() if marker != -1 else body.strip()
     events = [{"at": e["at"], "kind": e["kind"], "reason": e["reason"]}

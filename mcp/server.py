@@ -68,8 +68,8 @@ TOOLS = [
     {
         "name": "get_issue",
         "description": "Read an issue. Returns its fields (including assignee and the full "
-                        "assignment_history) plus body lines each tagged with the file's current "
-                        "content hash — quote that hash back to update_issue.",
+                        "assignment_history), its `body` as one markdown string, and the file's "
+                        "current content `hash` — quote that hash back to update_issue.",
         "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}},
                          "required": ["id"]},
     },
@@ -160,7 +160,24 @@ def _git_author(identity: tuple[str, str]) -> str:
     return f"{label} <{role}@gitchen.local>"
 
 
+def _for_agent(result):
+    """What a tool call shows an agent: an issue without its cost records.
+    They are long, grow with every turn and change nothing a role decides;
+    `cost_usd` keeps the total, and `gitchen retro` reads the records from
+    the files."""
+    if not isinstance(result, dict):
+        return result
+    trimmed = {k: v for k, v in result.items() if k != "turns"}
+    if isinstance(trimmed.get("current"), dict):
+        trimmed["current"] = _for_agent(trimmed["current"])
+    return trimmed
+
+
 def dispatch(cfg: ProjectConfig, name: str, args: dict, identity: tuple[str, str]) -> dict:
+    return _for_agent(_dispatch(cfg, name, args, identity))
+
+
+def _dispatch(cfg: ProjectConfig, name: str, args: dict, identity: tuple[str, str]) -> dict:
     if name == "create_issue":
         return issues.create_issue(cfg, args["title"], args["body"], args.get("labels"),
                                     args.get("priority", 0), identity[0], identity[1],

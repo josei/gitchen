@@ -193,7 +193,10 @@ waiting on its own work with `blocked_by`) is never stacked with the next.
   checkout:
   - `update_issue` is whole-file optimistic-locked: every read returns a
     content hash; a write must supply it, a mismatch returns the fresh
-    state instead of just erroring. Deliberately can't touch
+    state instead of just erroring. A read returns the body as one markdown
+    string beside that single hash, and no per-line hashes: any change
+    anywhere in the issue may change what an edit means, so it always sends
+    the writer back to re-read. Deliberately can't touch
     `assignee`/`assignment_history` — those only ever move through
     `push_assignee`/`return_assignee`, never an arbitrary patch.
   - Comments, push/return, and id assignment are plain locked (`flock`, held

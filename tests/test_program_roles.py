@@ -76,7 +76,7 @@ def test_an_issue_turn_of_a_program_role_ends_with_its_directive(tmp_path):
         t.join(20)
     final = issues.get_issue(cfg, issue["id"])
     assert final["assignee"] == "pm", "reported returned it to whoever delegated it"
-    text = "\n".join(line["text"] for line in final["lines"])
+    text = final["body"]
     assert "Filed the notes." in text and "NEXT: reported" not in text
 
 

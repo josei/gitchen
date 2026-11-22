@@ -80,8 +80,23 @@ def test_comment_issue_appends(tmp_path):
 
     result = server.dispatch(cfg, "comment_issue", {"id": created["id"], "text": "noted"}, IDENTITY)
 
-    body_text = "\n".join(line["text"] for line in result["lines"])
+    body_text = result["body"]
     assert "noted" in body_text
+
+
+def test_tool_results_leave_out_cost_records(tmp_path):
+    """An agent sees an issue's cost total, not every turn's record; the
+    records stay in the file for retro and the kitchen view."""
+    cfg = make_project(tmp_path)
+    created = issues.create_issue(cfg, "title", "body", None, 0, *IDENTITY, assignee="builder")
+    issues.add_comment(cfg, created["id"], "report", "builder", "builder",
+                       turns=[{"at": "2026-01-01T00:00:00Z", "role": "builder", "model": "m", "usd": 0.5}])
+
+    fetched = server.dispatch(cfg, "get_issue", {"id": created["id"]}, IDENTITY)
+    assert "turns" not in fetched and fetched["cost_usd"] == 0.5
+    stale = server.dispatch(cfg, "update_issue", {"id": created["id"], "hash": "nope", "title": "x"}, IDENTITY)
+    assert stale["ok"] is False and "turns" not in stale["current"]
+    assert issues.get_issue(cfg, created["id"])["turns"], "the file keeps them"
 
 
 

@@ -220,3 +220,18 @@ instance run unnoticed. Whether a port is free depends on the machine, not the
 project, so it belongs in local state. The lock is an `flock`, not a pid check:
 the kernel releases it however the process dies, and two starts at once can't
 both win.
+
+### An issue reads as one body and one hash
+
+**Decision.** `get_issue` and every tool that returns an issue give its body
+as one markdown string next to a single content hash for the whole file.
+There are no per-line entries or per-line hashes. Tool results leave out the
+`turns` cost records and keep only `cost_usd`.
+
+**Why.** Every line once carried the same whole-file hash, wrapped in its own
+JSON object. That cost tokens on every read and told the agent nothing.
+Per-line hashes that only cover their own line would let an edit go through
+after another part of the issue changed. But any change can alter what an
+edit means, so the writer should re-read, and one hash does exactly that.
+Cost records grow with every turn and change nothing a role decides. Retro
+and the kitchen view read them from the files.

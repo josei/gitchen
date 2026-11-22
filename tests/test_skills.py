@@ -11,7 +11,7 @@ from mcp.config import ProjectConfig
 from tests.test_dispatch import make_project
 
 SHARED = {"dir": "/tmp/shared/7/abc", "url": "/shared/7/abc"}
-ISSUE = {"id": 7, "title": "t", "base_branch": "main", "lines": [], "assignment_history": []}
+ISSUE = {"id": 7, "title": "t", "base_branch": "main", "body": "", "assignment_history": []}
 
 
 def _skill(root: Path, name: str, body: str, **front) -> None:

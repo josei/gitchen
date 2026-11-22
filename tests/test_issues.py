@@ -30,8 +30,8 @@ def test_create_get_roundtrip(tmp_path):
     assert created["state"] == "open"
     assert created["labels"] == ["roadmap"]
     assert created["priority"] == 5
-    assert created["lines"][0]["text"] == "Body text here."
-    assert all(line["hash"] == created["hash"] for line in created["lines"])
+    assert created["body"].startswith("Body text here.\n")
+    assert "lines" not in created, "one hash for the whole issue, no per-line hashes"
 
     fetched = issues.get_issue(cfg, 1)
     assert fetched == created
@@ -243,7 +243,7 @@ def test_comment_appends_without_needing_a_hash(tmp_path):
     r1 = issues.add_comment(cfg, created["id"], "first comment", "builder (task abc12345)", "builder")
     r2 = issues.add_comment(cfg, created["id"], "second comment", "reviewer", "reviewer")
 
-    body_text = "\n".join(line["text"] for line in r2["lines"])
+    body_text = r2["body"]
     assert "### " in body_text and "— builder (task abc12345)" in body_text
     assert "— reviewer" in body_text
     assert "first comment" in body_text and "second comment" in body_text
@@ -347,7 +347,7 @@ def test_concurrent_comments_both_land(tmp_path):
     pb.wait(timeout=10)
 
     final = issues.get_issue(cfg, created["id"])
-    body_text = "\n".join(line["text"] for line in final["lines"])
+    body_text = final["body"]
     assert "comment A" in body_text
     assert "comment B" in body_text
 
@@ -559,7 +559,7 @@ def test_replacing_the_body_keeps_the_comments_and_front_matter(tmp_path):
     current = issues.get_issue(cfg, created["id"])
     issues.update_issue(cfg, created["id"], current["hash"], {"body": "new description"}, "coordinator", "coordinator")
     after = issues.get_issue(cfg, created["id"])
-    text = "\n".join(line["text"] for line in after["lines"])
+    text = after["body"]
     assert "new description" in text
     assert "original body" not in text
     assert "a comment that must survive" in text
@@ -594,7 +594,7 @@ def test_a_body_edit_that_includes_the_comments_does_not_duplicate_them(tmp_path
     created = issues.create_issue(cfg, "t", "body", None, 0, "coordinator", "coordinator", assignee="builder")
     issues.add_comment(cfg, created["id"], "first note", "pm", "pm")
     current = issues.get_issue(cfg, created["id"])
-    whole_body = "\n".join(line["text"] for line in current["lines"])
+    whole_body = current["body"]
     # What a real pm turn passes back: the description it edited, plus the
     # comments it was shown. The new line goes in the description, not after
     # the comments marker.
@@ -602,7 +602,7 @@ def test_a_body_edit_that_includes_the_comments_does_not_duplicate_them(tmp_path
 
     issues.update_issue(cfg, created["id"], current["hash"], {"body": edited}, "pm", "pm")
 
-    text = "\n".join(line["text"] for line in issues.get_issue(cfg, created["id"])["lines"])
+    text = issues.get_issue(cfg, created["id"])["body"]
     assert text.count("## Comments") == 1, "the comments section must not be duplicated"
     assert text.count("first note") == 1
     assert "new line" in text

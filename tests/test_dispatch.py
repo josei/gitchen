@@ -49,8 +49,8 @@ def _expire_pause(root):
 
 def _daemon_comments(issue):
     """The daemon never comments: it tells the running agent, or records an event."""
-    return [line["text"] for line in issue["lines"]
-            if line["text"].startswith("### ") and line["text"].endswith("— daemon")]
+    return [line for line in issue["body"].splitlines()
+            if line.startswith("### ") and line.endswith("— daemon")]
 
 
 def _join_all(threads):
@@ -80,7 +80,7 @@ def test_tick_runs_eligible_issue_and_return_directive_pops_assignee(tmp_path):
     final = issues.get_issue(cfg, created["id"])
     assert final["assignee"] == "pm"
     assert final["assignment_history"][-1]["type"] == "return"
-    body_text = "\n".join(line["text"] for line in final["lines"])
+    body_text = final["body"]
     assert "Done." in body_text
     assert holders.is_held(cfg.project_root, created["id"]) is False
 
@@ -180,7 +180,7 @@ def test_invalid_directive_gets_a_corrective_resume_then_succeeds(tmp_path):
     assert h.resumed is True
     final = issues.get_issue(cfg, created["id"])
     assert final["assignee"] == "pm"
-    body_text = "\n".join(line["text"] for line in final["lines"])
+    body_text = final["body"]
     assert "I did stuff" in body_text
     assert "Fixed." not in body_text, "a correction supplies the directive, not the report"
     assert issues.comment_count(final) == 1
@@ -210,7 +210,7 @@ def test_only_one_comment_per_turn_even_with_corrections(tmp_path):
     _join_all(dispatch.tick(cfg))
     final = issues.get_issue(cfg, created["id"])
     assert issues.comment_count(final) == 1
-    assert "The full report." in "\n".join(line["text"] for line in final["lines"])
+    assert "The full report." in final["body"]
 
 
 def test_a_correction_line_does_not_replace_the_report(tmp_path):
@@ -228,7 +228,7 @@ def test_a_correction_line_does_not_replace_the_report(tmp_path):
     cfg = make_project(tmp_path)
     created = issues.create_issue(cfg, "title", "body", None, 0, "pm", "pm", assignee="builder")
     _join_all(dispatch.tick(cfg))
-    text = "\n".join(line["text"] for line in issues.get_issue(cfg, created["id"])["lines"])
+    text = issues.get_issue(cfg, created["id"])["body"]
     assert "The full report." in text and "Sorry about that." not in text
 
 
@@ -247,8 +247,7 @@ def test_an_empty_report_takes_the_text_of_the_correction(tmp_path):
     cfg = make_project(tmp_path)
     created = issues.create_issue(cfg, "title", "body", None, 0, "pm", "pm", assignee="builder")
     _join_all(dispatch.tick(cfg))
-    assert "What I did." in "\n".join(
-        line["text"] for line in issues.get_issue(cfg, created["id"])["lines"])
+    assert "What I did." in issues.get_issue(cfg, created["id"])["body"]
 
 
 def test_a_turn_with_nothing_to_say_still_posts_one_comment(tmp_path):
@@ -268,7 +267,7 @@ def test_a_turn_with_nothing_to_say_still_posts_one_comment(tmp_path):
     _join_all(dispatch.tick(cfg))
     final = issues.get_issue(cfg, created["id"])
     assert issues.comment_count(final) == 1
-    assert "(no report)" in "\n".join(line["text"] for line in final["lines"])
+    assert "(no report)" in final["body"]
 
 
 def test_a_refused_close_resumes_the_agent_and_posts_no_daemon_comment(tmp_path):
@@ -302,7 +301,7 @@ def test_a_refused_close_resumes_the_agent_and_posts_no_daemon_comment(tmp_path)
     assert final["state"] == "merged"
     assert not _daemon_comments(final)
     assert issues.comment_count(final) == 1
-    text = "\n".join(line["text"] for line in final["lines"])
+    text = final["body"]
     assert "There was code." in text and "Finished, no code." not in text
 
 
@@ -338,7 +337,7 @@ def test_a_refused_close_that_never_succeeds_blocks(tmp_path):
     assert "Respond" not in event["reason"], "the reason is for a person, not the prompt to the agent"
     assert not _daemon_comments(final)
     assert issues.comment_count(final) == 1
-    assert "Attempt 2." in "\n".join(line["text"] for line in final["lines"])
+    assert "Attempt 2." in final["body"]
 
 
 def test_a_close_retries_past_a_concurrent_edit(tmp_path, monkeypatch):
@@ -1113,7 +1112,7 @@ def test_transient_harness_launch_failure_is_retried_and_the_turn_completes(tmp_
     assert attempts["n"] == 2
     assert final["assignee"] == "pm"
     assert final["assignment_history"][-1]["type"] == "return"
-    assert "unexpected error" not in "\n".join(line["text"] for line in final["lines"])
+    assert "unexpected error" not in final["body"]
 
 
 class _Unreachable:
@@ -1245,7 +1244,7 @@ def test_a_turn_that_spent_tokens_is_not_a_launch_failure(tmp_path):
     assert h.starts == 1
     assert pause.active(cfg.project_root) is None
     assert final["assignee"] == "pm"
-    assert "It went wrong halfway." in "\n".join(line["text"] for line in final["lines"])
+    assert "It went wrong halfway." in final["body"]
 
 
 def test_the_full_error_is_kept_not_cut_at_500_chars(tmp_path, monkeypatch, capsys):
@@ -1312,9 +1311,9 @@ def test_a_long_turn_is_capped_in_its_comment_but_routed_from_its_full_text(tmp_
     final = issues.get_issue(cfg, created["id"])
     assert final["assignee"] == "pm"
     assert final["assignment_history"][-1]["type"] == "return"
-    comment = next(line["text"] for line in final["lines"] if "omitted" in line["text"] or line["text"].startswith("xxxx"))
+    comment = next(line for line in final["body"].splitlines() if "omitted" in line or line.startswith("xxxx"))
     assert len(comment) < dispatch.COMMENT_LIMIT + 300
-    body_text = "\n".join(line["text"] for line in final["lines"])
+    body_text = final["body"]
     assert "NEXT: return" not in body_text, "the machine directive is not prose for a reader"
     assert "_→" not in body_text, "the comment is the report; the outcome lives in the issue state"
     assert long_output in capsys.readouterr().err
@@ -1324,14 +1323,14 @@ def test_a_role_is_never_run_in_the_main_checkout(tmp_path):
     """No worktree means no run: falling back to the main checkout would give
     the agent write access to main, so the turn must refuse instead."""
     cfg = make_project(tmp_path)
-    issue = {"id": 7, "base_branch": "main", "lines": [], "assignment_history": []}
+    issue = {"id": 7, "base_branch": "main", "body": "", "assignment_history": []}
     with pytest.raises(RuntimeError, match="no worktree"):
         dispatch._cwd_and_settings(cfg, "builder", "t", issue["id"])
 
 
 def test_the_prompt_tells_the_role_its_workspace_and_names_no_other_checkout(tmp_path):
     cfg = make_project(tmp_path)
-    issue = {"id": 7, "title": "t", "base_branch": "main", "lines": [{"text": "body"}],
+    issue = {"id": 7, "title": "t", "base_branch": "main", "body": "body",
              "assignment_history": []}
     prompt = dispatch._build_prompt(cfg, "builder", issue, {"dir": str(tmp_path), "url": "/shared/7/abc"})
     assert "## Your workspace" in prompt
@@ -1408,7 +1407,7 @@ def test_a_file_written_straight_into_the_artifacts_folder_is_linked_by_its_path
 
     _join_all(dispatch.tick(cfg))
 
-    body_text = "\n".join(line["text"] for line in issues.get_issue(cfg, created["id"])["lines"])
+    body_text = issues.get_issue(cfg, created["id"])["body"]
     assert f"![shot](/shared/{created['id']}/" in body_text, "linked where the kitchen can serve it"
     assert "![gone](" in body_text and "![gone](/shared/" not in body_text, \
         "a file the agent never wrote is left as written, not pointed at the kitchen"
@@ -1483,7 +1482,7 @@ def test_static_parts_are_the_common_prefix_before_the_role_prompt(tmp_path):
     stays identical across issues too."""
     cfg = make_project(tmp_path)
     (cfg.project_root / "context.md").write_text("Shared facts every role needs.")
-    issue = {"id": 7, "title": "t", "base_branch": "main", "lines": [],
+    issue = {"id": 7, "title": "t", "base_branch": "main", "body": "",
              "assignment_history": []}
     shared = {"dir": "/tmp/shared/7/abc", "url": "/shared/7/abc"}
     builder = dispatch._build_prompt(cfg, "builder", issue, shared)
@@ -1506,7 +1505,7 @@ def test_static_parts_are_the_common_prefix_before_the_role_prompt(tmp_path):
 
 def test_the_prompt_names_the_artifacts_folder(tmp_path):
     cfg = make_project(tmp_path)
-    issue = {"id": 7, "title": "t", "base_branch": "main", "lines": [],
+    issue = {"id": 7, "title": "t", "base_branch": "main", "body": "",
              "assignment_history": []}
     prompt = dispatch._build_prompt(cfg, "builder", issue,
                                     {"dir": "/tmp/shared/7/abc", "url": "/shared/7/abc"})
@@ -1545,7 +1544,7 @@ def test_markdown_images_are_copied_into_the_shared_folder(tmp_path):
 
     _join_all(dispatch.tick(cfg))
 
-    body_text = "\n".join(line["text"] for line in issues.get_issue(cfg, created["id"])["lines"])
+    body_text = issues.get_issue(cfg, created["id"])["body"]
     assert f"![after](/shared/{created['id']}/" in body_text
     assert "![missing](nope.png)" in body_text, "a path that does not exist stays as written"
     copied = list((cfg.project_root / ".agents-daemon" / "shared" / str(created["id"])).glob("*/after.png"))
@@ -1563,7 +1562,7 @@ def test_an_assign_to_something_that_is_not_a_role_is_no_directive():
 
 def test_a_role_that_can_assign_is_told_which_roles_exist(tmp_path):
     cfg = make_project(tmp_path, allowed_tools="\n  builder: [assign_issue]")
-    issue = {"id": 7, "title": "t", "base_branch": "main", "lines": [{"text": "body"}],
+    issue = {"id": 7, "title": "t", "base_branch": "main", "body": "body",
              "assignment_history": []}
     prompt = dispatch._build_prompt(cfg, "builder", issue, {"dir": str(tmp_path), "url": "/s"})
     assert "## Roles you can hand work to" in prompt
@@ -1573,7 +1572,7 @@ def test_a_role_that_can_assign_is_told_which_roles_exist(tmp_path):
 
 def test_a_role_that_cannot_assign_is_not_offered_a_list(tmp_path):
     cfg = make_project(tmp_path)
-    issue = {"id": 7, "title": "t", "base_branch": "main", "lines": [{"text": "body"}],
+    issue = {"id": 7, "title": "t", "base_branch": "main", "body": "body",
              "assignment_history": []}
     prompt = dispatch._build_prompt(cfg, "builder", issue, {"dir": str(tmp_path), "url": "/s"})
     assert "## Roles you can hand work to" not in prompt
@@ -1624,7 +1623,7 @@ def test_a_rebase_sends_the_branch_back_once_without_using_a_retry(tmp_path):
     final = issues.get_issue(cfg, created["id"])
     assert len(h.asked) == 1 and "rebased onto main" in h.asked[0]
     assert final["state"] == "merged"
-    assert "Checked again on the new base" in "\n".join(line["text"] for line in final["lines"])
+    assert "Checked again on the new base" in final["body"]
     assert not merge._reservations, "the turn ended, so the base is free"
 
 

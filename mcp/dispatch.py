@@ -267,7 +267,7 @@ def prompt_parts(cfg: ProjectConfig, role: str, issue: dict | None,
         base = issue.get("base_branch") or "main"
         branch = (f"Branch `issue/{issue['id']}`, created from `{base}`.\n"
                   if cfg.workspace_of(role) == "worktree" else "")
-        body = "\n".join(line["text"] for line in issue["lines"])
+        body = issue["body"]
         parts.append((f"Issue #{issue['id']}: {issue['title']}",
                       f"{branch}Artifacts folder for this turn: `{shared['dir']}`.\n\n{body}"))
         parts.append(("Assignment history", _format_history(issue["assignment_history"])))

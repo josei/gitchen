@@ -147,14 +147,13 @@ def _serialize(front: dict, body: str) -> str:
 def _as_view(issue_id: int, raw: str) -> dict:
     front, body = _parse(raw)
     h = _hash(raw)
-    lines = [{"n": i + 1, "hash": h, "text": line} for i, line in enumerate(body.splitlines())]
     return {"id": issue_id, "title": front.get("title", ""), "state": front.get("state", "open"),
             "labels": front.get("labels", []), "priority": front.get("priority", 0),
             "assignee": front.get("assignee"), "assignment_history": front.get("assignment_history", []),
             "base_branch": front.get("base_branch"),
             "turns": front.get("turns", []), "cost_usd": cost.total_usd(front.get("turns", [])),
             "blocked_by": front.get("blocked_by", []),
-            "hash": h, "lines": lines}
+            "hash": h, "body": body}
 
 
 def _require_role(cfg: ProjectConfig, role: str, assigning: bool = True) -> None:
@@ -285,7 +284,7 @@ def comment_count(issue: dict) -> int:
     """How many comments the issue has. The circuit breaker uses this: a
     turn always posts exactly one comment, so an unusually high count means
     an unusually high number of turns, without keeping a separate history."""
-    return sum(1 for line in issue["lines"] if _COMMENT_LINE.match(line["text"]))
+    return _count_comment_lines(issue["body"])
 
 
 def turns_since_reopen(issue: dict) -> int:

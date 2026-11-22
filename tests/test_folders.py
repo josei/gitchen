@@ -155,7 +155,7 @@ def test_the_coordinator_is_never_scoped(tmp_path):
 
 def test_a_scoped_role_is_told_where_it_may_edit(tmp_path):
     cfg = make_project({"edit_scopes": {"pm": ["product"]}})
-    issue = {"id": 7, "title": "t", "base_branch": "main", "lines": [{"text": "body"}],
+    issue = {"id": 7, "title": "t", "base_branch": "main", "body": "body",
              "assignment_history": []}
     prompt = dispatch._build_prompt(cfg, "pm", issue, {"dir": str(tmp_path), "url": "/s"})
     assert "You can edit issues in: product" in prompt
