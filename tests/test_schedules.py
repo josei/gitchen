@@ -165,3 +165,49 @@ def test_a_schedule_waits_while_the_issue_it_filed_last_is_unfinished(tmp_path):
     issues.update_issue(cfg, first[0]["id"], current["hash"], {"state": "done"}, "pm", "pm")
     again = schedules.tick(cfg, datetime(2026, 1, 1, 9, 3))
     assert len(again) == 1 and again[0]["id"] != first[0]["id"]
+
+
+def test_a_minute_missed_while_the_machine_slept_fires_on_the_next_tick(tmp_path):
+    # The daemon only sees the minutes it polls through. A weekly schedule
+    # whose minute passed with the machine asleep fires late, once, instead
+    # of waiting a whole week.
+    cfg = make_project(tmp_path)
+    (cfg.project_root / "schedules").mkdir()
+    (cfg.project_root / "schedules" / "weekly.md").write_text(
+        "---\ncron: \"0 9 * * 1\"\nassignee: pm\n---\nWeekly.\n")
+    assert len(schedules.tick(cfg, datetime(2026, 1, 5, 9, 0))) == 1  # Monday 09:00, awake
+    current = issues.get_issue(cfg, issues.list_issues(cfg, state="open")[0]["id"])
+    issues.update_issue(cfg, current["id"], current["hash"], {"state": "done"}, "pm", "pm")
+
+    # Asleep through Monday 12 January 09:00; awake again at 11:42.
+    late = schedules.tick(cfg, datetime(2026, 1, 12, 11, 42))
+    assert len(late) == 1, "the missed Monday fires on waking"
+    assert schedules.read_state(cfg.project_root)["weekly"] == "2026-01-12 09:00"
+    assert schedules.tick(cfg, datetime(2026, 1, 12, 11, 43)) == [], "and only once"
+
+
+def test_a_new_schedule_does_not_fire_a_backlog(tmp_path):
+    cfg = make_project(tmp_path)
+    (cfg.project_root / "schedules").mkdir()
+    (cfg.project_root / "schedules" / "weekly.md").write_text(
+        "---\ncron: \"0 9 * * 1\"\nassignee: pm\n---\nWeekly.\n")
+    assert schedules.tick(cfg, datetime(2026, 1, 6, 10, 0)) == [], "never run: only the current minute counts"
+
+
+def test_a_missed_minute_is_skipped_while_the_last_round_is_unfinished(tmp_path):
+    cfg = make_project(tmp_path)
+    (cfg.project_root / "schedules").mkdir()
+    (cfg.project_root / "schedules" / "weekly.md").write_text(
+        "---\ncron: \"0 9 * * 1\"\nassignee: pm\n---\nWeekly.\n")
+    first = schedules.tick(cfg, datetime(2026, 1, 5, 9, 0))
+    assert schedules.tick(cfg, datetime(2026, 1, 12, 11, 42)) == [], "last round still open"
+    current = issues.get_issue(cfg, first[0]["id"])
+    issues.update_issue(cfg, first[0]["id"], current["hash"], {"state": "done"}, "pm", "pm")
+    assert schedules.tick(cfg, datetime(2026, 1, 12, 11, 43)) == [], "the skipped Monday is not held for later"
+
+
+def test_due_minute_looks_back_no_further_than_the_catch_up_window():
+    last = datetime(2026, 1, 1, 9, 0)
+    assert schedules.due_minute("0 9 1 1 *", last, datetime(2027, 1, 9, 9, 30)) is None, "missed by more than 7 days"
+    assert schedules.due_minute("17 4 * * *", last, datetime(2026, 1, 3, 15, 0)) == datetime(2026, 1, 3, 4, 17)
+    assert schedules.due_minute("17 4 * * *", datetime(2026, 1, 3, 4, 17), datetime(2026, 1, 3, 15, 0)) is None

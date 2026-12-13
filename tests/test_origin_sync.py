@@ -112,3 +112,19 @@ def test_a_project_without_origin_sync_is_untouched(tmp_path):
 
     assert cfg.origin_sync is None
     assert not (cfg.project_root / ".agents-daemon" / "origin_sync.json").exists()
+
+
+def test_a_sync_missed_while_the_machine_slept_runs_on_the_next_tick(tmp_path):
+    from datetime import datetime
+    cfg, public, origin = make_project(tmp_path, cron="17 4 * * *")
+    origin_sync.tick(cfg, datetime(2026, 1, 1, 4, 17))
+    commit(public, "made during the day")
+
+    origin_sync.tick(cfg, datetime(2026, 1, 2, 9, 30))  # asleep at 04:17
+
+    assert "pushed 1 commit" in result(cfg)
+    state = json.loads((cfg.project_root / ".agents-daemon" / "origin_sync.json").read_text())
+    assert state["last_run"] == "2026-01-02T04:17"
+    commit(public, "later")
+    origin_sync.tick(cfg, datetime(2026, 1, 2, 9, 31))
+    assert "made during the day" in git(origin, "log", "-1", "--format=%s", "main").stdout, "not twice a day"

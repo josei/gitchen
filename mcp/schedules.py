@@ -23,7 +23,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import frontmatter, issues
@@ -104,6 +104,40 @@ def cron_matches(expr: str, dt: datetime) -> bool:
     )
 
 
+CATCH_UP = timedelta(days=7)
+MINUTE_FORMAT = "%Y-%m-%d %H:%M"
+
+
+def due_minute(expr: str, last: datetime | None, now: datetime) -> datetime | None:
+    """The latest minute matching `expr` that is after `last` and no later than
+    `now`, or None. A matching minute the daemon never polled through (the
+    machine asleep, a slow tick) is still due on the next tick, so a missed
+    run happens late instead of not at all. The lookback stops at CATCH_UP;
+    with no `last` (never run) only the current minute counts, so adding a
+    schedule never fires a backlog."""
+    minute = now.replace(second=0, microsecond=0)
+    floor = minute
+    if last is not None:
+        floor = max(minute - CATCH_UP, last.replace(second=0, microsecond=0) + timedelta(minutes=1))
+    while minute >= floor:
+        if cron_matches(expr, minute):
+            return minute
+        minute -= timedelta(minutes=1)
+    return None
+
+
+def parse_minute(value: str | None) -> datetime | None:
+    """A stored last-run minute, in either format the state files have used."""
+    if not value:
+        return None
+    for fmt in (MINUTE_FORMAT, "%Y-%m-%dT%H:%M"):
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            pass
+    return None
+
+
 def _state_path(project_root: Path) -> Path:
     d = Path(project_root) / ".agents-daemon"
     d.mkdir(exist_ok=True)
@@ -152,15 +186,21 @@ def tick(cfg: ProjectConfig, now: datetime | None = None) -> list[dict]:
     matching minute would otherwise create the same issue two or three
     times over."""
     now = now or datetime.now()
-    minute_key = now.strftime("%Y-%m-%d %H:%M")
     state = _load_state(cfg.project_root)
     fired = []
     changed = False
     for schedule in load_schedules(cfg.project_root):
         if schedule.run_role:
             continue  # program runs are started by jobs.start_scheduled, not by issue creation
-        if cron_matches(schedule.cron, now) and state.get(schedule.name) != minute_key:
+        due = due_minute(schedule.cron, parse_minute(state.get(schedule.name)), now)
+        if due is not None:
+            minute_key = due.strftime(MINUTE_FORMAT)
             if _still_running(cfg, state, schedule):
+                if minute_key != now.strftime(MINUTE_FORMAT):
+                    # A missed minute whose round is still unfinished is skipped,
+                    # not held until the round closes.
+                    state[schedule.name] = minute_key
+                    changed = True
                 continue  # the last round is unfinished; the next match tries again
             try:
                 created = fire(cfg, schedule)

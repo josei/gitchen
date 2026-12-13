@@ -84,17 +84,18 @@ def _sync(repo: Path, remote: str, branch: str) -> str:
     return f"already up to date with {remote}/{branch}"
 
 
-def tick(cfg: ProjectConfig) -> None:
+def tick(cfg: ProjectConfig, now: datetime | None = None) -> None:
     conf = cfg.origin_sync
     if not conf:
         return
-    now = datetime.now()
-    if not schedules.cron_matches(conf["cron"], now):
-        return
-    minute = now.strftime("%Y-%m-%dT%H:%M")
+    now = now or datetime.now()
     state = _load_state(cfg.project_root)
-    if state.get("last_run") == minute:
-        return  # this matching minute already fired
+    # The latest matching minute not yet run: one missed while the machine
+    # slept runs on the next tick instead of waiting a whole day.
+    due = schedules.due_minute(conf["cron"], schedules.parse_minute(state.get("last_run")), now)
+    if due is None:
+        return
+    minute = due.strftime("%Y-%m-%dT%H:%M")
     result = _sync(cfg.public_repo, conf["remote"], conf["branch"])
     _save_state(cfg.project_root, {"last_run": minute, "result": result})
     _report(f"{cfg.public_repo}: {result}")
